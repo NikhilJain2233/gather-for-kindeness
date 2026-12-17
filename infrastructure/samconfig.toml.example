@@ -1,0 +1,33 @@
+# Example AWS SAM CLI configuration for separate development and production deployments.
+# Copy to samconfig.toml and replace production origins before deploying.
+
+version = 0.1
+
+[dev.deploy.parameters]
+stack_name = "blanket-run-dev"
+region = "us-east-1"
+capabilities = "CAPABILITY_NAMED_IAM"
+confirm_changeset = true
+resolve_s3 = true
+parameter_overrides = [
+  "Environment=dev",
+  "CorsAllowedOrigins=http://localhost:3000,http://localhost:8000",
+  "DocsEnabled=true",
+  "LogRetentionDays=14",
+  "EnablePointInTimeRecovery=false"
+]
+
+[production.deploy.parameters]
+stack_name = "blanket-run-production"
+region = "us-east-1"
+capabilities = "CAPABILITY_NAMED_IAM"
+confirm_changeset = true
+resolve_s3 = true
+parameter_overrides = [
+  "Environment=production",
+  "CorsAllowedOrigins=https://app.blanketrun.org",
+  "DocsEnabled=false",
+  "LogRetentionDays=14",
+  "EnablePointInTimeRecovery=true"
+]
+

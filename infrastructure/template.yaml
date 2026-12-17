@@ -1,0 +1,1001 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Blanket Run - Initial Serverless AWS Infrastructure
+  (Cognito User Pool & Client, API Gateway HTTP API + JWT Authorizer,
+  Python 3.12 FastAPI/Mangum Lambda, 4 PAY_PER_REQUEST DynamoDB tables,
+  Private S3 bucket, Notifications & Processing SQS queues with DLQs,
+  CloudWatch LogGroups with 14-day retention, and Scoped Least-Privilege IAM).
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - production
+    Description: Deployment environment name.
+
+  CorsAllowedOrigins:
+    Type: CommaDelimitedList
+    Default: "http://localhost:3000,http://localhost:8000"
+    Description: >
+      Explicit comma-separated CORS origins (e.g. https://app.blanketrun.org for production).
+      Never use wildcard * in production.
+
+  DocsEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Deliberately control OpenAPI/Swagger documentation exposure (forced false in production).
+
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30, 60, 90]
+    Description: CloudWatch Logs retention period in days (defaults to 14 days).
+
+  EnablePointInTimeRecovery:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Enable DynamoDB Point-in-Time Recovery (recommended true in production).
+
+Conditions:
+  IsProduction: !Equals [!Ref Environment, production]
+  UsePointInTimeRecovery: !Equals [!Ref EnablePointInTimeRecovery, "true"]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 15
+    MemorySize: 512
+    Architectures:
+      - x86_64
+
+Resources:
+  # ==========================================================================
+  # 1. Amazon Cognito User Pool & App Client
+  # ==========================================================================
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub blanket-run-${Environment}-users
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      UsernameConfiguration:
+        CaseSensitive: false
+      MfaConfiguration: "OFF"
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 7
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      EmailConfiguration:
+        EmailSendingAccount: COGNITO_DEFAULT
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub blanket-run-${Environment}-api-client
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      EnableTokenRevocation: true
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+      SupportedIdentityProviders:
+        - COGNITO
+
+  # ==========================================================================
+  # 2. Amazon DynamoDB Tables (PAY_PER_REQUEST, SSE Enabled, No Public Access)
+  # ==========================================================================
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Environment}-users
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [UsePointInTimeRecovery, true, false]
+
+  UserProfilesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Environment}-user-profiles
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [UsePointInTimeRecovery, true, false]
+
+  OrganizationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Environment}-organizations
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+        - AttributeName: GSI2PK
+          AttributeType: S
+        - AttributeName: GSI2SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2
+          KeySchema:
+            - AttributeName: GSI2PK
+              KeyType: HASH
+            - AttributeName: GSI2SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [UsePointInTimeRecovery, true, false]
+
+  OrganizationMembershipsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Environment}-organization-memberships
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [UsePointInTimeRecovery, true, false]
+
+  DonationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Environment}-donations
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: PK, AttributeType: S}
+        - {AttributeName: SK, AttributeType: S}
+        - {AttributeName: GSI1PK, AttributeType: S}
+        - {AttributeName: GSI1SK, AttributeType: S}
+        - {AttributeName: GSI2PK, AttributeType: S}
+        - {AttributeName: GSI2SK, AttributeType: S}
+      KeySchema:
+        - {AttributeName: PK, KeyType: HASH}
+        - {AttributeName: SK, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - {AttributeName: GSI1PK, KeyType: HASH}
+            - {AttributeName: GSI1SK, KeyType: RANGE}
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2
+          KeySchema:
+            - {AttributeName: GSI2PK, KeyType: HASH}
+            - {AttributeName: GSI2SK, KeyType: RANGE}
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+
+  MissionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Environment}-missions
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: PK, AttributeType: S}
+        - {AttributeName: SK, AttributeType: S}
+        - {AttributeName: GSI1PK, AttributeType: S}
+        - {AttributeName: GSI1SK, AttributeType: S}
+        - {AttributeName: GSI2PK, AttributeType: S}
+        - {AttributeName: GSI2SK, AttributeType: S}
+      KeySchema:
+        - {AttributeName: PK, KeyType: HASH}
+        - {AttributeName: SK, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - {AttributeName: GSI1PK, KeyType: HASH}
+            - {AttributeName: GSI1SK, KeyType: RANGE}
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2
+          KeySchema:
+            - {AttributeName: GSI2PK, KeyType: HASH}
+            - {AttributeName: GSI2SK, KeyType: RANGE}
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+
+  MissionParticipationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Environment}-mission-participations
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: PK, AttributeType: S}
+        - {AttributeName: SK, AttributeType: S}
+        - {AttributeName: GSI1PK, AttributeType: S}
+        - {AttributeName: GSI1SK, AttributeType: S}
+        - {AttributeName: GSI2PK, AttributeType: S}
+        - {AttributeName: GSI2SK, AttributeType: S}
+      KeySchema:
+        - {AttributeName: PK, KeyType: HASH}
+        - {AttributeName: SK, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - {AttributeName: GSI1PK, KeyType: HASH}
+            - {AttributeName: GSI1SK, KeyType: RANGE}
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2
+          KeySchema:
+            - {AttributeName: GSI2PK, KeyType: HASH}
+            - {AttributeName: GSI2SK, KeyType: RANGE}
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+
+  # ==========================================================================
+  # 3. Amazon S3 (One Private Bucket - Block Public Access + SSE-AES256)
+  # ==========================================================================
+  MediaAssetsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub blanket-run-${Environment}-media-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # ==========================================================================
+  # 4. Amazon SQS (Notifications & Processing Queues with Encryption + DLQs)
+  # ==========================================================================
+  NotificationsDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub blanket-run-${Environment}-notifications-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  NotificationsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub blanket-run-${Environment}-notifications
+      VisibilityTimeout: 60
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt NotificationsDeadLetterQueue.Arn
+        maxReceiveCount: 5
+
+  ProcessingDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub blanket-run-${Environment}-processing-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  ProcessingQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub blanket-run-${Environment}-processing
+      VisibilityTimeout: 120
+      MessageRetentionPeriod: 604800
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ProcessingDeadLetterQueue.Arn
+        maxReceiveCount: 5
+
+  # ==========================================================================
+  # 5. CloudWatch Log Groups (14-Day Retention) & Scoped Lambda IAM Role
+  # ==========================================================================
+  # Pre-creating LogGroups ensures explicit 14-day retention and removes the
+  # need to grant logs:CreateLogGroup to the Lambda execution role.
+  ApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-${Environment}-api
+      RetentionInDays: !Ref LogRetentionDays
+
+  HttpApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/blanket-run-${Environment}-http-api
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub blanket-run-${Environment}-api-lambda-role
+      # Trust Policy: Allow ONLY the AWS Lambda service principal to assume
+      # this execution role. No IAM users, cross-account roles, or Cognito
+      # identities are permitted to assume it.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      # Permissions Policies: Strictly least-privilege for Phase 1.
+      # - No ManagedPolicyArns (e.g., no AdministratorAccess or broad execution policies).
+      # - No Cognito IAM permissions (user auth relies on Cognito public client APIs + JWTs).
+      # - No S3 or SQS permissions yet (those Phase 2+ resources are prepared but unused).
+      Policies:
+        - PolicyName: CloudWatchLogsScopedPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Allow writing log streams and events ONLY to this function's
+              # pre-created CloudWatch LogGroup ARN (referenced via !Sub/!GetAtt).
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub ${ApiFunctionLogGroup.Arn}:*
+        - PolicyName: DynamoDBLeastPrivilegePolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Grant only the Phase 1 read/write/query/transaction-check actions
+              # needed by UsersRepository and OrganizationsRepository, scoped
+              # exclusively to the four Phase 1 DynamoDB tables and their GSIs.
+              # dynamodb:Scan and dynamodb:* are intentionally excluded.
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                  - dynamodb:TransactWriteItems
+                Resource:
+                  - !GetAtt UsersTable.Arn
+                  - !Sub ${UsersTable.Arn}/index/*
+                  - !GetAtt UserProfilesTable.Arn
+                  - !Sub ${UserProfilesTable.Arn}/index/*
+                  - !GetAtt OrganizationsTable.Arn
+                  - !Sub ${OrganizationsTable.Arn}/index/*
+                  - !GetAtt OrganizationMembershipsTable.Arn
+                  - !Sub ${OrganizationMembershipsTable.Arn}/index/*
+                  - !GetAtt DonationsTable.Arn
+                  - !Sub ${DonationsTable.Arn}/index/*
+                  - !GetAtt MissionsTable.Arn
+                  - !Sub ${MissionsTable.Arn}/index/*
+                  - !GetAtt MissionParticipationsTable.Arn
+                  - !Sub ${MissionParticipationsTable.Arn}/index/*
+
+  # ==========================================================================
+  # 6. Amazon API Gateway HTTP API + Cognito JWT Authorizer + Access Logs
+  # ==========================================================================
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      AccessLogSettings:
+        DestinationArn: !GetAtt HttpApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","status":"$context.status","protocol":"$context.protocol","responseLength":"$context.responseLength","integrationError":"$context.integrationErrorMessage"}'
+      CorsConfiguration:
+        AllowOrigins: !Ref CorsAllowedOrigins
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+          - X-Request-ID
+        AllowCredentials: true
+        MaxAge: 3600
+      Auth:
+        Authorizers:
+          CognitoJwtAuthorizer:
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience:
+                - !Ref UserPoolClient
+            IdentitySource: $request.header.Authorization
+
+  # ==========================================================================
+  # 7. FastAPI Lambda Function (Python 3.12 + Mangum Adapter)
+  # ==========================================================================
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub blanket-run-${Environment}-api
+      CodeUri: ../
+      Handler: app.handler.handler
+      # Bind the scoped execution role defined above via CloudFormation !GetAtt
+      Role: !GetAtt ApiFunctionRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref ApiFunctionLogGroup
+      Environment:
+        Variables:
+          APP_NAME: Blanket Run API
+          ENVIRONMENT: !Ref Environment
+          LOG_LEVEL: !If [IsProduction, INFO, DEBUG]
+          DOCS_ENABLED: !If [IsProduction, "false", !Ref DocsEnabled]
+          CORS_ORIGINS: !Join [",", !Ref CorsAllowedOrigins]
+          COGNITO_USER_POOL_ID: !Ref UserPool
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+          COGNITO_ALLOWED_TOKEN_USES: '["access"]'
+          DYNAMODB_USERS_TABLE: !Ref UsersTable
+          DYNAMODB_USER_PROFILES_TABLE: !Ref UserProfilesTable
+          DYNAMODB_ORGANIZATIONS_TABLE: !Ref OrganizationsTable
+          DYNAMODB_ORGANIZATION_MEMBERSHIPS_TABLE: !Ref OrganizationMembershipsTable
+          DYNAMODB_DONATIONS_TABLE: !Ref DonationsTable
+          DYNAMODB_MISSIONS_TABLE: !Ref MissionsTable
+          DYNAMODB_MISSION_PARTICIPATIONS_TABLE: !Ref MissionParticipationsTable
+          S3_MEDIA_BUCKET: !Ref MediaAssetsBucket
+          SQS_NOTIFICATIONS_QUEUE_URL: !Ref NotificationsQueue
+          SQS_PROCESSING_QUEUE_URL: !Ref ProcessingQueue
+      # Lambda Invocation Permissions:
+      # Each Type: HttpApi event causes AWS SAM (AWS::Serverless-2016-10-31) to
+      # synthesize an AWS::Lambda::Permission resource granting
+      # apigateway.amazonaws.com permission to call lambda:InvokeFunction on this
+      # function, scoped by SourceArn to the specific HttpApi ID, method, and path.
+      Events:
+        # Public Health & Auth Endpoints
+        HealthCheck:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/health
+            Method: GET
+        AuthRegister:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/register
+            Method: POST
+        AuthVerifyEmail:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/verify-email
+            Method: POST
+        AuthResendVerification:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/resend-verification
+            Method: POST
+        AuthLogin:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/login
+            Method: POST
+        AuthRefresh:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/refresh
+            Method: POST
+        AuthForgotPassword:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/forgot-password
+            Method: POST
+        AuthResetPassword:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/reset-password
+            Method: POST
+        # Protected Auth Endpoints (JWT Authorizer)
+        AuthLogout:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/logout
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        AuthRevoke:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/revoke
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        # User Endpoints
+        CreateUserProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/users/profile
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetMyProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/users/me
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        UpdateMyProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/users/me
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListMyOrganizations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/users/me/organizations
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetPublicProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/users/{user_id}
+            Method: GET
+        # Organization Endpoints
+        CreateOrganization:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        FindOrganizations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations
+            Method: GET
+        GetOrganization:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}
+            Method: GET
+        UpdateOrganization:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        AddOrganizationMember:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}/members
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListOrganizationMembers:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}/members
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        UpdateOrganizationMember:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}/members/{user_id}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DeleteOrganizationMember:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}/members/{user_id}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        # Sprint 2: Donations
+        CreateDonation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}/donations
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListOrgDonations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}/donations
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetDonation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/donations/{donation_id}
+            Method: GET
+        UpdateDonation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/donations/{donation_id}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CancelDonation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/donations/{donation_id}/cancel
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        # Sprint 2: Missions
+        CreateMission:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}/missions
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListOrgMissions:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}/missions
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DiscoverMissions:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions
+            Method: GET
+        GetMission:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}
+            Method: GET
+        UpdateMission:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        PublishMission:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}/publish
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CancelMission:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}/cancel
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        JoinMission:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}/join
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        LeaveMission:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}/join
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListMyMissions:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/users/me/missions
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        # Sprint 3: Mission execution and verification
+        StartMissionParticipation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}/participations/{participation_id}/start
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        SubmitMissionProof:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}/participations/{participation_id}/proof
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetMissionProof:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}/participations/{participation_id}/proof
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ReviewMissionSubmission:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}/participations/{participation_id}/review
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        OrganizationMissionSubmissions:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/organizations/{organization_id}/missions/{mission_id}/submissions
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        MyMissionParticipation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/missions/{mission_id}/participations/me
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        MyMissionProgress:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/users/me/missions/progress
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CreateParcel:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/donations/{donation_id}
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListDonationParcels:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/donations/{donation_id}
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        AssignPickupClaim:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/claims
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        VerifyParcelPickup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/verify-pickup
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        VerifyParcelDelivery:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/{parcel_id}/verify-delivery
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
+Outputs:
+  ApiEndpointUrl:
+    Description: Base URL of the API Gateway HTTP API
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  CognitoUserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref UserPool
+  CognitoUserPoolClientId:
+    Description: Cognito User Pool App Client ID
+    Value: !Ref UserPoolClient
+  CognitoIssuerUrl:
+    Description: Cognito JWT Issuer URL
+    Value: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+  UsersTableName:
+    Description: DynamoDB Users table name
+    Value: !Ref UsersTable
+  UserProfilesTableName:
+    Description: DynamoDB UserProfiles table name
+    Value: !Ref UserProfilesTable
+  OrganizationsTableName:
+    Description: DynamoDB Organizations table name
+    Value: !Ref OrganizationsTable
+  OrganizationMembershipsTableName:
+    Description: DynamoDB OrganizationMemberships table name
+    Value: !Ref OrganizationMembershipsTable
+  MediaAssetsBucketName:
+    Description: Private S3 Media Assets bucket name
+    Value: !Ref MediaAssetsBucket
+  NotificationsQueueUrl:
+    Description: SQS blanket-run-notifications queue URL
+    Value: !Ref NotificationsQueue
+  NotificationsQueueArn:
+    Description: SQS blanket-run-notifications queue ARN
+    Value: !GetAtt NotificationsQueue.Arn
+  ProcessingQueueUrl:
+    Description: SQS blanket-run-processing queue URL
+    Value: !Ref ProcessingQueue
+  ProcessingQueueArn:
+    Description: SQS blanket-run-processing queue ARN
+    Value: !GetAtt ProcessingQueue.Arn
+  ApiFunctionArn:
+    Description: FastAPI Lambda function ARN
+    Value: !GetAtt ApiFunction.Arn
+  ApiFunctionRoleArn:
+    Description: Scoped Lambda execution IAM Role ARN
+    Value: !GetAtt ApiFunctionRole.Arn
+  ApiFunctionLogGroupName:
+    Description: Lambda CloudWatch LogGroup name
+    Value: !Ref ApiFunctionLogGroup
+  HttpApiAccessLogGroupName:
+    Description: API Gateway HTTP API Access LogGroup name
+    Value: !Ref HttpApiAccessLogGroup
