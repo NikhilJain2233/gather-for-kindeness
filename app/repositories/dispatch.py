@@ -177,6 +177,24 @@ class DispatchRepository:
                 default_message="Failed to query shelter needs.",
             ) from exc
 
+    def list_shelter_needs_for_org(
+        self, organization_id: str, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        try:
+            resp = self.table.query(
+                KeyConditionExpression=(
+                    Key("PK").eq(f"ORG#{organization_id}") & Key("SK").begins_with("NEED#")
+                ),
+                Limit=limit,
+            )
+            return resp.get("Items", [])
+        except ClientError as exc:
+            raise translate_dynamodb_error(
+                exc,
+                operation="list_shelter_needs_for_org",
+                default_message="Failed to list organization shelter needs.",
+            ) from exc
+
     def list_available_donations(
         self, *, city: str | None = None, limit: int = 50
     ) -> list[dict[str, Any]]:
@@ -1009,6 +1027,144 @@ class DispatchRepository:
         if updated is None:
             raise NotFoundError("Dispatch run not found after delivery update.")
         return updated
+
+    def cancel_run(
+        self,
+        *,
+        run: dict[str, Any],
+        need: dict[str, Any],
+        actor_id: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Atomically cancel an undelivered run and restore donation & shelter stock."""
+        now = utc_now()
+        event_id = str(uuid.uuid4())
+        claimed_qty = int(run["claimed_quantity"])
+        next_in_transit = max(0, int(need.get("in_transit_quantity", 0)) - claimed_qty)
+        fulfilled = int(need.get("fulfilled_quantity", 0))
+        needed_qty = int(need["needed_quantity"])
+        next_rem = max(0, needed_qty - fulfilled - next_in_transit)
+        need_status = "OPEN" if next_rem > 0 else str(need["status"])
+        city_lower = str(need.get("city", "delhi")).strip().lower()
+        need_gsi2sk = f"{need_status}#{city_lower}#{need['need_id']}"
+
+        event_item = _build_event_item(
+            run_id=str(run["run_id"]),
+            event_id=event_id,
+            event_type="RUN_CANCELLED",
+            actor_id=actor_id,
+            detail=f"Cancelled run {run['run_id']} ({claimed_qty} items released): {reason}",
+            now=now,
+        )
+
+        try:
+            self.client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": self.settings.dynamodb_donations_table,
+                            "Key": serialize_item({"PK": run["PK"], "SK": "METADATA"}),
+                            "UpdateExpression": (
+                                "SET #status = :cancelled, GSI2SK = :gsi2sk,"
+                                " cancel_reason = :reason, surplus_quantity = :zero,"
+                                " version = version + :one, updated_at = :now"
+                            ),
+                            "ConditionExpression": (
+                                "attribute_not_exists(delivered_at)"
+                                " AND #status IN (:c, :t, :r)"
+                                " AND version = :run_ver"
+                            ),
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": serialize_item(
+                                {
+                                    ":cancelled": "CANCELLED",
+                                    ":gsi2sk": f"CANCELLED#{run['run_id']}",
+                                    ":reason": reason,
+                                    ":zero": 0,
+                                    ":one": 1,
+                                    ":c": "CLAIMED",
+                                    ":t": "IN_TRANSIT",
+                                    ":r": "REROUTE_NEEDED",
+                                    ":run_ver": int(run["version"]),
+                                    ":now": now,
+                                }
+                            ),
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": self.settings.dynamodb_donations_table,
+                            "Key": serialize_item(
+                                {
+                                    "PK": f"ORG#{run['donation_org_id']}",
+                                    "SK": f"DONATION#{run['donation_id']}",
+                                }
+                            ),
+                            "UpdateExpression": (
+                                "SET available_quantity = available_quantity + :qty,"
+                                " reserved_quantity = reserved_quantity - :qty,"
+                                " version = if_not_exists(version, :one) + :one,"
+                                " updated_at = :now"
+                            ),
+                            "ConditionExpression": "reserved_quantity >= :qty",
+                            "ExpressionAttributeValues": serialize_item(
+                                {
+                                    ":qty": claimed_qty,
+                                    ":one": 1,
+                                    ":now": now,
+                                }
+                            ),
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": self.settings.dynamodb_donations_table,
+                            "Key": serialize_item({"PK": need["PK"], "SK": need["SK"]}),
+                            "UpdateExpression": (
+                                "SET in_transit_quantity = :transit,"
+                                " remaining_unclaimed_need = :rem,"
+                                " #status = :nstatus, GSI2SK = :ngsi2sk,"
+                                " version = version + :one, updated_at = :now"
+                            ),
+                            "ConditionExpression": (
+                                "in_transit_quantity >= :qty AND version = :need_ver"
+                            ),
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": serialize_item(
+                                {
+                                    ":qty": claimed_qty,
+                                    ":transit": next_in_transit,
+                                    ":rem": next_rem,
+                                    ":nstatus": need_status,
+                                    ":ngsi2sk": need_gsi2sk,
+                                    ":one": 1,
+                                    ":need_ver": int(need["version"]),
+                                    ":now": now,
+                                }
+                            ),
+                        }
+                    },
+                    {
+                        "Put": {
+                            "TableName": self.settings.dynamodb_donations_table,
+                            "Item": serialize_item(event_item),
+                            "ConditionExpression": "attribute_not_exists(SK)",
+                        }
+                    },
+                ]
+            )
+        except ClientError as exc:
+            if is_conditional_check_failed(exc):
+                raise ConflictError(
+                    "Run cannot be cancelled because it is already delivered or cancelled."
+                ) from exc
+            raise translate_dynamodb_error(
+                exc,
+                operation="cancel_run",
+                default_message="Failed to cancel dispatch run.",
+            ) from exc
+
+        return self.get_run(str(run["run_id"])) or run
 
 
 def _build_event_item(

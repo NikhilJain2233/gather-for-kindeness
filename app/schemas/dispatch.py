@@ -120,11 +120,18 @@ class DispatchRunResponse(BaseModel):
     status: str
     proof_object_keys: list[str] = Field(default_factory=list)
     discrepancy_reason: str | None = None
+    cancel_reason: str | None = None
     distance_km: float | None = None
     version: int = 1
     created_at: str
     updated_at: str
     delivered_at: str | None = None
+
+
+class RunCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=2, max_length=300)
 
 
 class DispatchClaimResponse(BaseModel):

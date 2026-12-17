@@ -8,6 +8,8 @@ This document covers the operational dispatch extensions added on branch `abhish
    - Volunteers specify `donation_id`, `shelter_need_id`, `quantity`, and `vehicle_type` (`SCOOTER`: 5, `AUTO`: 12, `HATCHBACK`: 20, `VAN`: 40).
    - Executes a single DynamoDB `TransactWriteItems` across the collection donation (`available_quantity >= :qty` and optimistic `version` check), target shelter need (`remaining_unclaimed_need >= :qty`), `DispatchRun` creation, and append-only custody `EVENT#` item.
    - Contention failures return HTTP `409` (`CONCURRENCY_CONFLICT`) with `details.fallback_donation_ids`.
+   - Undelivered runs can be cancelled safely via `POST /api/v1/dispatch/runs/{run_id}/cancel`, atomically restoring both `Donation.available_quantity` and `ShelterNeed.remaining_unclaimed_need`.
+   - Shelters can view incoming en-route pickups via `GET /api/v1/dispatch/organizations/{organization_id}/incoming-runs` and single-run details via `GET /api/v1/dispatch/runs/{run_id}`.
    - Fixed `ParcelsRepository.create_parcel` to reserve `committed_quantity` from the parent donation pool atomically.
 
 2. **Mid-Route Demand Drops & Split Rerouting**

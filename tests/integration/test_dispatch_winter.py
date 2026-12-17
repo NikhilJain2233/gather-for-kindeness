@@ -450,3 +450,118 @@ def test_midroute_reroute_split_s3_presign_and_delivery(
         None,
     )
     assert bad_worker_out == {"batchItemFailures": []}
+
+
+@pytest.mark.integration
+def test_run_cancel_restores_stock_and_shelter_incoming_lookups(
+    client: TestClient, mint_jwt
+) -> None:
+    actors = _setup_winter_actors(client, mint_jwt)
+
+    don = client.post(
+        f"/api/v1/organizations/{actors['hub_org_id']}/donations",
+        headers=actors["hub_headers"],
+        json={
+            "title": "Reversible Blanket Lot",
+            "category": "CLOTHING",
+            "quantity": 12,
+            "unit": "BLANKETS",
+            "pickup_city": "Delhi",
+            "pickup_state": "Delhi",
+        },
+    ).json()["data"]
+
+    need = client.post(
+        f"/api/v1/dispatch/organizations/{actors['shelter_a_org_id']}/needs",
+        headers=actors["shelter_a_headers"],
+        json={
+            "title": "Yamuna Night Need",
+            "item_category": "HEAVY_BLANKETS",
+            "needed_quantity": 15,
+            "min_temp_c": 7.0,
+        },
+    ).json()["data"]
+
+    claim = client.post(
+        "/api/v1/dispatch/claims",
+        headers=actors["vol_headers"],
+        json={
+            "donation_id": don["donation_id"],
+            "shelter_need_id": need["need_id"],
+            "quantity": 10,
+            "vehicle_type": "AUTO",
+        },
+    )
+    assert claim.status_code == 201
+    claim_data = claim.json()["data"]
+    run_id = claim_data["run"]["run_id"]
+    delivery_pin = claim_data["delivery_pin"]
+
+    # Shelter can view incoming runs and org needs; outsider blocked 403
+    org_needs = client.get(
+        f"/api/v1/dispatch/organizations/{actors['shelter_a_org_id']}/needs"
+    )
+    assert org_needs.status_code == 200
+    assert org_needs.json()["data"][0]["in_transit_quantity"] == 10
+
+    incoming = client.get(
+        f"/api/v1/dispatch/organizations/{actors['shelter_a_org_id']}/incoming-runs",
+        headers=actors["shelter_a_headers"],
+    )
+    assert incoming.status_code == 200
+    assert incoming.json()["data"][0]["run_id"] == run_id
+
+    outsider = {"Authorization": f"Bearer {mint_jwt(sub='outsider-sub', email='o@test.org')}"}
+    assert (
+        client.get(
+            f"/api/v1/dispatch/organizations/{actors['shelter_a_org_id']}/incoming-runs",
+            headers=outsider,
+        ).status_code
+        == 403
+    )
+    assert client.get(f"/api/v1/dispatch/runs/{run_id}", headers=outsider).status_code == 403
+    assert (
+        client.get(f"/api/v1/dispatch/runs/{run_id}", headers=actors["vol_headers"]).status_code
+        == 200
+    )
+
+    # Volunteer cancels run -> both donation stock and shelter remaining need restore atomically
+    cancelled = client.post(
+        f"/api/v1/dispatch/runs/{run_id}/cancel",
+        headers=actors["vol_headers"],
+        json={"reason": "Vehicle puncture before pickup"},
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["data"]["status"] == "CANCELLED"
+    assert cancelled.json()["data"]["cancel_reason"] == "Vehicle puncture before pickup"
+
+    # Double cancel rejected 409; delivery on cancelled run rejected 409
+    assert (
+        client.post(
+            f"/api/v1/dispatch/runs/{run_id}/cancel",
+            headers=actors["vol_headers"],
+            json={"reason": "Retry"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/v1/dispatch/runs/{run_id}/verify-delivery",
+            headers=actors["shelter_a_headers"],
+            json={"pin": delivery_pin, "actual_received_quantity": 10},
+        ).status_code
+        == 409
+    )
+
+    don_after = client.get(
+        f"/api/v1/organizations/{actors['hub_org_id']}/donations",
+        headers=actors["hub_headers"],
+    ).json()["data"][0]
+    assert don_after["available_quantity"] == 12
+    assert don_after["reserved_quantity"] == 0
+
+    need_after = client.get(
+        f"/api/v1/dispatch/organizations/{actors['shelter_a_org_id']}/needs"
+    ).json()["data"][0]
+    assert need_after["in_transit_quantity"] == 0
+    assert need_after["remaining_unclaimed_need"] == 15

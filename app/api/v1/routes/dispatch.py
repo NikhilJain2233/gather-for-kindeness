@@ -21,6 +21,7 @@ from app.schemas.dispatch import (
     DispatchRunResponse,
     PresignProofRequest,
     PresignProofResponse,
+    RunCancelRequest,
     RunDeliveryVerifyRequest,
     RunPickupVerifyRequest,
     RunRerouteRequest,
@@ -73,6 +74,33 @@ async def adjust_shelter_need(
 ) -> APIResponse[ShelterNeedAdjustmentResponse]:
     require_org_manager(organization_id, user)
     data = service.adjust_shelter_need(organization_id, need_id, user.user_id, payload)
+    return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
+
+
+@router.get(
+    "/organizations/{organization_id}/needs",
+    response_model=APIResponse[list[ShelterNeedResponse]],
+    summary="List all winter needs registered for a shelter organization",
+)
+async def list_org_shelter_needs(
+    organization_id: Annotated[str, Path(min_length=1)],
+    service: Annotated[DispatchService, Depends(get_dispatch_service)],
+) -> APIResponse[list[ShelterNeedResponse]]:
+    data = service.list_needs_for_org(organization_id)
+    return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
+
+
+@router.get(
+    "/organizations/{organization_id}/incoming-runs",
+    response_model=APIResponse[list[DispatchRunResponse]],
+    summary="List incoming volunteer runs headed to a shelter organization",
+)
+async def list_org_incoming_runs(
+    organization_id: Annotated[str, Path(min_length=1)],
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    service: Annotated[DispatchService, Depends(get_dispatch_service)],
+) -> APIResponse[list[DispatchRunResponse]]:
+    data = service.list_incoming_runs_for_shelter(organization_id, user.user_id)
     return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
 
 
@@ -176,6 +204,35 @@ async def list_my_runs(
     service: Annotated[DispatchService, Depends(get_dispatch_service)],
 ) -> APIResponse[list[DispatchRunResponse]]:
     data = service.list_my_runs(user.user_id)
+    return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
+
+
+@router.get(
+    "/runs/{run_id}",
+    response_model=APIResponse[DispatchRunResponse],
+    summary="Fetch single dispatch run details for assigned volunteer or involved orgs",
+)
+async def get_dispatch_run(
+    run_id: Annotated[str, Path(min_length=1)],
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    service: Annotated[DispatchService, Depends(get_dispatch_service)],
+) -> APIResponse[DispatchRunResponse]:
+    data = service.get_run_for_actor(run_id, user.user_id)
+    return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
+
+
+@router.post(
+    "/runs/{run_id}/cancel",
+    response_model=APIResponse[DispatchRunResponse],
+    summary="Atomically cancel an undelivered run and release donation + shelter stock",
+)
+async def cancel_dispatch_run(
+    run_id: Annotated[str, Path(min_length=1)],
+    payload: RunCancelRequest,
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    service: Annotated[DispatchService, Depends(get_dispatch_service)],
+) -> APIResponse[DispatchRunResponse]:
+    data = service.cancel_run(run_id, user.user_id, payload)
     return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
 
 

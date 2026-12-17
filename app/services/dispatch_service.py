@@ -33,6 +33,7 @@ from app.schemas.dispatch import (
     DispatchRunResponse,
     PresignProofRequest,
     PresignProofResponse,
+    RunCancelRequest,
     RunDeliveryVerifyRequest,
     RunPickupVerifyRequest,
     RunRerouteRequest,
@@ -149,6 +150,7 @@ class DispatchService:
             status=str(item["status"]),
             proof_object_keys=list(item.get("proof_object_keys") or []),
             discrepancy_reason=item.get("discrepancy_reason") or None,
+            cancel_reason=item.get("cancel_reason") or None,
             distance_km=_opt_float(item.get("distance_km")),
             version=int(item.get("version", 1)),
             created_at=str(item["created_at"]),
@@ -570,6 +572,97 @@ class DispatchService:
 
     def list_my_runs(self, user_id: str) -> list[DispatchRunResponse]:
         return [self.run_response(r) for r in self.repo.list_runs_for_volunteer(user_id)]
+
+    def list_needs_for_org(self, organization_id: str) -> list[ShelterNeedResponse]:
+        org = self.orgs.get_organization_by_id(organization_id)
+        if org is None:
+            raise NotFoundError("Organization not found.")
+        items = self.repo.list_shelter_needs_for_org(organization_id)
+        items.sort(key=lambda i: (str(i.get("status", "")), str(i.get("created_at", ""))))
+        return [self.need_response(i) for i in items]
+
+    def list_incoming_runs_for_shelter(
+        self,
+        organization_id: str,
+        user_id: str,
+    ) -> list[DispatchRunResponse]:
+        org = self.orgs.get_organization_by_id(organization_id)
+        if org is None:
+            raise NotFoundError("Organization not found.")
+        membership = self.orgs.get_membership(
+            organization_id=organization_id, user_id=user_id
+        )
+        if not membership or membership.get("membership_status") != "ACTIVE":
+            raise ForbiddenError("Active organization membership is required.")
+        needs = self.repo.list_shelter_needs_for_org(organization_id)
+        runs: list[dict[str, Any]] = []
+        for need in needs:
+            runs.extend(self.repo.list_runs_for_shelter_need(str(need["need_id"])))
+        runs.sort(key=lambda r: str(r.get("created_at", "")), reverse=True)
+        return [self.run_response(r) for r in runs]
+
+    def get_run_for_actor(self, run_id: str, user_id: str) -> DispatchRunResponse:
+        run = self.repo.get_run(run_id)
+        if run is None:
+            raise NotFoundError("Dispatch run not found.")
+        if str(run["volunteer_id"]) == user_id:
+            return self.run_response(run)
+        for org_key in ("shelter_org_id", "donation_org_id"):
+            membership = self.orgs.get_membership(
+                organization_id=str(run[org_key]), user_id=user_id
+            )
+            if membership and membership.get("membership_status") == "ACTIVE":
+                return self.run_response(run)
+        raise ForbiddenError("You do not have access to this dispatch run.")
+
+    def cancel_run(
+        self,
+        run_id: str,
+        actor_id: str,
+        payload: RunCancelRequest,
+    ) -> DispatchRunResponse:
+        run = self.repo.get_run(run_id)
+        if run is None:
+            raise NotFoundError("Dispatch run not found.")
+
+        is_volunteer = str(run["volunteer_id"]) == actor_id
+        manager_roles = {"ORGANIZATION_ADMIN", "COLLECTION_MANAGER", "SHELTER_MANAGER"}
+        is_org_manager = False
+        if not is_volunteer:
+            for org_key in ("shelter_org_id", "donation_org_id"):
+                membership = self.orgs.get_membership(
+                    organization_id=str(run[org_key]), user_id=actor_id
+                )
+                if (
+                    membership
+                    and membership.get("membership_status") == "ACTIVE"
+                    and str(membership.get("membership_role")) in manager_roles
+                ):
+                    is_org_manager = True
+                    break
+        if not (is_volunteer or is_org_manager):
+            raise ForbiddenError(
+                "Only the assigned volunteer or an organization manager may cancel this run."
+            )
+
+        need = self.repo.get_shelter_need(str(run["shelter_need_id"]))
+        if need is None:
+            raise NotFoundError("Destination shelter need not found.")
+
+        updated = self.repo.cancel_run(
+            run=run, need=need, actor_id=actor_id, reason=payload.reason
+        )
+        self._emit_notification(
+            "RUN_CANCELLED",
+            {
+                "run_id": run_id,
+                "donation_id": run["donation_id"],
+                "shelter_need_id": need["need_id"],
+                "released_quantity": int(run["claimed_quantity"]),
+                "reason": payload.reason,
+            },
+        )
+        return self.run_response(updated)
 
     def list_recent_events(self, limit: int = 30) -> list[DispatchEventResponse]:
         return [self.event_response(e) for e in self.repo.list_recent_events(limit=limit)]

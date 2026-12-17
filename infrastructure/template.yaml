@@ -1066,6 +1066,36 @@ Resources:
             Method: GET
             Auth:
               Authorizer: CognitoJwtAuthorizer
+        GetDispatchRun:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{run_id}
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CancelDispatchRun:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{run_id}/cancel
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListOrgShelterNeeds:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/organizations/{organization_id}/needs
+            Method: GET
+        ListOrgIncomingRuns:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/organizations/{organization_id}/incoming-runs
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
         PresignProofUpload:
           Type: HttpApi
           Properties:
