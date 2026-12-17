@@ -7,7 +7,7 @@ Phase 1 delivers the **backend foundation, Amazon Cognito authentication, Dynamo
 ## Technology Stack
 
 - **Backend**: Python 3.12+, FastAPI, Mangum, Pydantic v2, boto3, PyJWT (RS256/JWKS)
-- **AWS Services**: AWS Lambda, Amazon API Gateway (HTTP API v2), Amazon Cognito User Pools, Amazon DynamoDB, Amazon S3 (prepared), Amazon SQS + DLQ (prepared), Amazon CloudWatch, AWS IAM
+- **AWS Services**: AWS Lambda, Amazon API Gateway (HTTP API v2), Amazon Cognito User Pools, Amazon DynamoDB (`TransactWriteItems`), Amazon S3 (presigned delivery proofs), Amazon SQS + DLQ + Amazon SNS (cold-wave & mid-route alerts), EventBridge Schedule, Amazon CloudWatch, AWS IAM
 - **Infrastructure**: AWS SAM / CloudFormation (`infrastructure/template.yaml`), Docker & Docker Compose
 - **Testing**: Pytest, Moto (isolated AWS emulation), HTTPX/TestClient, `cfn-lint`
 
@@ -15,12 +15,13 @@ Phase 1 delivers the **backend foundation, Amazon Cognito authentication, Dynamo
 
 ```text
 ├── app/
-│   ├── api/v1/routes/       # health, auth, users, organizations endpoints
+│   ├── api/v1/routes/       # health, auth, users, organizations, dispatch, parcels endpoints
 │   ├── core/                # config, structured logging, exceptions, JWT verifier, RBAC
-│   ├── db/                  # DynamoDB client & serialization helpers
-│   ├── repositories/        # Users, UserProfiles, Organizations, Memberships data access
+│   ├── db/                  # DynamoDB/AWS clients & serialization helpers
+│   ├── repositories/        # Users, Organizations, Donations, Missions, Parcels, Dispatch
 │   ├── schemas/             # Pydantic v2 request/response models
-│   ├── services/            # Auth, User, Organization business logic
+│   ├── services/            # Auth, User, Organization, Sprint2, Dispatch business logic
+│   ├── workers/             # SQS notifications worker & EventBridge weather sync Lambda
 │   ├── main.py              # FastAPI app factory
 │   └── handler.py           # Mangum Lambda handler
 ├── infrastructure/
@@ -69,4 +70,5 @@ Visit Swagger UI at `http://localhost:8000/docs` in `local` mode (disabled by de
 - [Authentication & RBAC](docs/AUTHENTICATION.md)
 - [API Reference](docs/API.md)
 - [Local Development & AWS Deployment](docs/LOCAL_DEVELOPMENT.md)
+- [Winter Dispatch, Mid-Route Rerouting & S3 Proofs](docs/DISPATCH_WORKFLOW.md)
 

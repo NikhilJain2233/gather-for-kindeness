@@ -7,6 +7,7 @@ import binascii
 import json
 import threading
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 import boto3
@@ -30,6 +31,7 @@ _deserializer = TypeDeserializer()
 
 _client_lock = threading.Lock()
 _cached_clients: dict[tuple[str, str | None], tuple[Any, Any]] = {}
+_cached_aws_clients: dict[tuple[str, str], Any] = {}
 
 _THROTTLING_CODES = frozenset(
     {
@@ -80,20 +82,55 @@ def get_dynamodb_clients(
         return _cached_clients[cache_key]
 
 
+def get_aws_service_client(service_name: str, settings: Settings | None = None) -> Any:
+    """Return a cached thread-safe boto3 client for S3, SQS, or SNS."""
+    cfg = settings or get_settings()
+    cache_key = (service_name, cfg.aws_region)
+    with _client_lock:
+        if cache_key not in _cached_aws_clients:
+            boto_cfg = Config(
+                region_name=cfg.aws_region,
+                retries={"max_attempts": 3, "mode": "standard"},
+                connect_timeout=5,
+                read_timeout=10,
+            )
+            _cached_aws_clients[cache_key] = boto3.client(
+                service_name,
+                region_name=cfg.aws_region,
+                config=boto_cfg,
+            )
+        return _cached_aws_clients[cache_key]
+
+
 def reset_dynamodb_clients() -> None:
-    """Clear cached DynamoDB clients (primarily used in tests)."""
+    """Clear cached AWS/DynamoDB clients (primarily used in tests)."""
     with _client_lock:
         _cached_clients.clear()
+        _cached_aws_clients.clear()
+
+
+def normalize_dynamodb_value(value: Any) -> Any:
+    """Convert Python floats into DynamoDB-safe Decimals recursively."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        return Decimal(str(value))
+    if isinstance(value, dict):
+        return {k: normalize_dynamodb_value(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [normalize_dynamodb_value(v) for v in value]
+    return value
 
 
 def serialize_item(item: dict[str, Any]) -> dict[str, Any]:
     """Serialize a Python dict into DynamoDB low-level AttributeValue map."""
-    return {k: _serializer.serialize(v) for k, v in item.items() if v is not None}
+    normalized = normalize_dynamodb_value(item)
+    return {k: _serializer.serialize(v) for k, v in normalized.items() if v is not None}
 
 
 def serialize_value(value: Any) -> dict[str, Any]:
     """Serialize a single Python value into a DynamoDB AttributeValue."""
-    return _serializer.serialize(value)
+    return _serializer.serialize(normalize_dynamodb_value(value))
 
 
 def deserialize_item(item: dict[str, Any]) -> dict[str, Any]:

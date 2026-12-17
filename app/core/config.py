@@ -68,6 +68,12 @@ class Settings(BaseSettings):
     s3_media_bucket: str | None = None
     sqs_notifications_queue_url: str | None = None
     sqs_processing_queue_url: str | None = None
+    sns_alerts_topic_arn: str | None = None
+
+    # Cold-wave triage & Open-Meteo weather thresholds
+    weather_api_base_url: str = "https://api.open-meteo.com/v1/forecast"
+    cold_wave_critical_temp_c: float = 7.5
+    cold_wave_high_temp_c: float = 12.0
 
     @field_validator(
         "dynamodb_endpoint_url",
@@ -75,6 +81,7 @@ class Settings(BaseSettings):
         "s3_media_bucket",
         "sqs_notifications_queue_url",
         "sqs_processing_queue_url",
+        "sns_alerts_topic_arn",
         mode="before",
     )
     @classmethod

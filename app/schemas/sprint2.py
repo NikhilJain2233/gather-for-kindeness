@@ -56,6 +56,9 @@ class DonationCreateRequest(BaseModel):
     pickup_city: str = Field(min_length=2, max_length=100)
     pickup_state: str = Field(min_length=2, max_length=100)
     pickup_instructions: str | None = Field(default=None, max_length=1000)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    warmth_rating: int | None = Field(default=None, ge=1, le=10)
     expiry_at: datetime | None = None
 
     @field_validator("title", "unit", "pickup_city", "pickup_state", "pickup_instructions")
@@ -77,6 +80,9 @@ class DonationUpdateRequest(BaseModel):
     pickup_city: str | None = Field(default=None, min_length=2, max_length=100)
     pickup_state: str | None = Field(default=None, min_length=2, max_length=100)
     pickup_instructions: str | None = Field(default=None, max_length=1000)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    warmth_rating: int | None = Field(default=None, ge=1, le=10)
     expiry_at: datetime | None = None
 
 
@@ -96,9 +102,13 @@ class DonationResponse(BaseModel):
     available_quantity: int
     reserved_quantity: int
     status: str
+    version: int = 1
     pickup_city: str
     pickup_state: str
     pickup_instructions: str | None = None
+    lat: float | None = None
+    lng: float | None = None
+    warmth_rating: int | None = None
     expiry_at: str | None = None
     created_at: str
     updated_at: str
@@ -116,8 +126,12 @@ class DonationPublicResponse(BaseModel):
     unit: str
     available_quantity: int
     status: str
+    version: int = 1
     pickup_city: str
     pickup_state: str
+    lat: float | None = None
+    lng: float | None = None
+    warmth_rating: int | None = None
     expiry_at: str | None = None
     created_at: str
 

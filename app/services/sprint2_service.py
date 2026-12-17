@@ -40,6 +40,13 @@ class Sprint2Service:
         data["created_at"] = str(item["created_at"])
         data["updated_at"] = str(item["updated_at"])
         data["expiry_at"] = iso(item.get("expiry_at"))
+        data["version"] = int(item.get("version", 1))
+        if item.get("lat") is not None:
+            data["lat"] = float(item["lat"])
+        if item.get("lng") is not None:
+            data["lng"] = float(item["lng"])
+        if item.get("warmth_rating") is not None:
+            data["warmth_rating"] = int(item["warmth_rating"])
         return DonationResponse(**data)
 
     @staticmethod
@@ -56,8 +63,12 @@ class Sprint2Service:
             unit=str(item["unit"]),
             available_quantity=int(item["available_quantity"]),
             status=str(item["status"]),
+            version=int(item.get("version", 1)),
             pickup_city=str(item["pickup_city"]),
             pickup_state=str(item["pickup_state"]),
+            lat=float(item["lat"]) if item.get("lat") is not None else None,
+            lng=float(item["lng"]) if item.get("lng") is not None else None,
+            warmth_rating=int(item["warmth_rating"]) if item.get("warmth_rating") is not None else None,
             expiry_at=iso(item.get("expiry_at")),
             created_at=str(item["created_at"]),
         )
