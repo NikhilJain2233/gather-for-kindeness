@@ -1,74 +1,45 @@
-# Blanket Run — Phase 1 Backend Foundation & Authentication
+# Blanket Run
 
-Blanket Run is a gamified social-impact and volunteer coordination platform built on a fully serverless, AWS-native architecture.
+Blanket Run is a community app where donors and volunteers move blankets and jackets from homes to shelters, completing missions and earning XP and rewards for every delivery.
 
-Phase 1 delivers the **backend foundation, Amazon Cognito authentication, DynamoDB data model, user profiles, organization management, organization-scoped RBAC, AWS SAM infrastructure, tests, and documentation**.
+This repository is the frontend only. Game rules, demo data and state are kept in `src/game/` so a backend can be connected later by changing the store alone.
 
-## Technology Stack
+## Tech stack
 
-- **Backend**: Python 3.12+, FastAPI, Mangum, Pydantic v2, boto3, PyJWT (RS256/JWKS)
-- **AWS Services**: AWS Lambda, Amazon API Gateway (HTTP API v2), Amazon Cognito User Pools, Amazon DynamoDB (`TransactWriteItems`), Amazon S3 (presigned delivery proofs), Amazon SQS + DLQ + Amazon SNS (cold-wave & mid-route alerts), EventBridge Schedule, Amazon CloudWatch, AWS IAM
-- **Infrastructure**: AWS SAM / CloudFormation (`infrastructure/template.yaml`), Docker & Docker Compose
-- **Testing**: Pytest, Moto (isolated AWS emulation), HTTPX/TestClient, `cfn-lint`
+- [TanStack Start](https://tanstack.com/start) (React 19, file-based routing)
+- Vite, Tailwind CSS v4, shadcn/ui (Radix)
+- Vitest and Testing Library
 
-## Project Structure
+## Getting started
 
-```text
-├── app/
-│   ├── api/v1/routes/       # health, auth, users, organizations, dispatch, parcels endpoints
-│   ├── core/                # config, structured logging, exceptions, JWT verifier, RBAC
-│   ├── db/                  # DynamoDB/AWS clients & serialization helpers
-│   ├── repositories/        # Users, Organizations, Donations, Missions, Parcels, Dispatch
-│   ├── schemas/             # Pydantic v2 request/response models
-│   ├── services/            # Auth, User, Organization, Sprint2, Dispatch business logic
-│   ├── workers/             # SQS notifications worker & EventBridge weather sync Lambda
-│   ├── main.py              # FastAPI app factory
-│   └── handler.py           # Mangum Lambda handler
-├── infrastructure/
-│   └── template.yaml        # AWS SAM infrastructure template
-├── docker/
-│   ├── Dockerfile
-│   └── docker-compose.yml   # DynamoDB Local + local API container
-├── scripts/
-│   └── init_local_db.py     # Initializes local DynamoDB tables & GSIs
-├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── DATABASE.md
-│   ├── AUTHENTICATION.md
-│   ├── API.md
-│   └── LOCAL_DEVELOPMENT.md
-└── tests/
-    ├── unit/
-    ├── integration/
-    └── infra/
+You need [Bun](https://bun.sh) (or Node.js 20+ with npm).
+
+```sh
+bun install
+bun run dev
 ```
 
-## Quick Start (Local)
+The dev server runs on http://localhost:8080.
 
-```powershell
-# 1. Create and activate virtual environment
-uv venv .venv
-.\.venv\Scripts\Activate.ps1
-uv pip install -r requirements-dev.txt
+## Scripts
 
-# 2. Configure local environment
-Copy-Item .env.example .env
+| Command            | What it does              |
+| ------------------ | ------------------------- |
+| `bun run dev`      | Start the dev server      |
+| `bun run build`    | Production build          |
+| `bun run preview`  | Preview the build         |
+| `bun run test`     | Run the tests once        |
+| `bun run lint`     | Lint the project          |
+| `bun run format`   | Format with Prettier      |
 
-# 3. Run unit, integration, and infrastructure tests (uses Moto isolated AWS mocks)
-pytest -v
+## Project layout
 
-# 4. Start FastAPI locally
-uvicorn app.main:app --reload --port 8000
-```
+- `src/routes/`: one page per file (home, dashboard, map, mission, community, leaderboard, achievements, donate, shelters)
+- `src/game/`: pure game rules (`logic.ts`), demo data (`seed.ts`) and state (`store.tsx`)
+- `src/components/blanket/`: app-specific components
+- `src/components/ui/`: shared UI primitives
+- `src/styles.css`: colour, font and shadow tokens
 
-Visit Swagger UI at `http://localhost:8000/docs` in `local` mode (disabled by default in `production`).
+## Data and backend
 
-## Documentation Index
-
-- [Architecture & Request Lifecycle](docs/ARCHITECTURE.md)
-- [DynamoDB Schema & Access Patterns](docs/DATABASE.md)
-- [Authentication & RBAC](docs/AUTHENTICATION.md)
-- [API Reference](docs/API.md)
-- [Local Development & AWS Deployment](docs/LOCAL_DEVELOPMENT.md)
-- [Winter Dispatch, Mid-Route Rerouting & S3 Proofs](docs/DISPATCH_WORKFLOW.md)
-
+This frontend stores nothing about the user: no cookies, local storage or network calls. All state lives in memory in `src/game/store.tsx` and resets on reload, and the demo data comes from `src/game/seed.ts`. When the backend is ready, load the state and replace each action in the store with an API call; the pages only use `useGame()`, so they do not need to change. Real sign-in replaces the demo form in `src/routes/index.tsx`.
