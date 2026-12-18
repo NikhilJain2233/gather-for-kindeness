@@ -1,11 +1,14 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Blanket Run - Initial Serverless AWS Infrastructure
-  (Cognito User Pool & Client, API Gateway HTTP API + JWT Authorizer,
-  Python 3.12 FastAPI/Mangum Lambda, 4 PAY_PER_REQUEST DynamoDB tables,
-  Private S3 bucket, Notifications & Processing SQS queues with DLQs,
-  CloudWatch LogGroups with 14-day retention, and Scoped Least-Privilege IAM).
+  Blanket Run - Winter Relief Dispatch Serverless AWS Infrastructure
+  (Cognito User Pool, HTTP API + JWT Authorizer, FastAPI/Mangum Lambda,
+  7 PAY_PER_REQUEST DynamoDB tables, Private S3 bucket, SQS + SNS workers,
+  EventBridge weather scheduler, and Least-Privilege IAM).
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 
 Parameters:
   Environment:
@@ -374,6 +377,26 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+
+  MediaAssetsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MediaAssetsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt MediaAssetsBucket.Arn
+              - !Sub ${MediaAssetsBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
 
   # ==========================================================================
   # 4. Amazon SQS (Notifications & Processing Queues with Encryption + DLQs)
@@ -413,6 +436,12 @@ Resources:
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt ProcessingDeadLetterQueue.Arn
         maxReceiveCount: 5
+
+  ColdWaveAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub blanket-run-${Environment}-cold-wave-alerts
+      KmsMasterKeyId: alias/aws/sns
 
   # ==========================================================================
   # 5. CloudWatch Log Groups (14-Day Retention) & Scoped Lambda IAM Role
@@ -493,6 +522,27 @@ Resources:
                   - !Sub ${MissionsTable.Arn}/index/*
                   - !GetAtt MissionParticipationsTable.Arn
                   - !Sub ${MissionParticipationsTable.Arn}/index/*
+        - PolicyName: S3MediaScopedPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                Resource:
+                  - !Sub ${MediaAssetsBucket.Arn}/proofs/*
+                  - !Sub ${MediaAssetsBucket.Arn}/avatars/*
+        - PolicyName: SQSScopedPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource:
+                  - !GetAtt NotificationsQueue.Arn
+                  - !GetAtt ProcessingQueue.Arn
 
   # ==========================================================================
   # 6. Amazon API Gateway HTTP API + Cognito JWT Authorizer + Access Logs
@@ -561,6 +611,7 @@ Resources:
           S3_MEDIA_BUCKET: !Ref MediaAssetsBucket
           SQS_NOTIFICATIONS_QUEUE_URL: !Ref NotificationsQueue
           SQS_PROCESSING_QUEUE_URL: !Ref ProcessingQueue
+          SNS_ALERTS_TOPIC_ARN: !Ref ColdWaveAlertsTopic
       # Lambda Invocation Permissions:
       # Each Type: HttpApi event causes AWS SAM (AWS::Serverless-2016-10-31) to
       # synthesize an AWS::Lambda::Permission resource granting
@@ -946,6 +997,260 @@ Resources:
             Method: POST
             Auth:
               Authorizer: CognitoJwtAuthorizer
+        # Dispatch: Winter Blanket Relief & Mid-Route Rerouting
+        CreateShelterNeed:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/organizations/{organization_id}/needs
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        AdjustShelterNeed:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/organizations/{organization_id}/needs/{need_id}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListShelterNeeds:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/needs
+            Method: GET
+        GetDispatchMatches:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/matches
+            Method: GET
+        ClaimPoolRun:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/claims
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        VerifyRunPickup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{run_id}/verify-pickup
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        RerouteRun:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{run_id}/reroute
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        VerifyRunDelivery:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{run_id}/verify-delivery
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListMyDispatchRuns:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/me
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetDispatchRun:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{run_id}
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CancelDispatchRun:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{run_id}/cancel
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListOrgShelterNeeds:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/organizations/{organization_id}/needs
+            Method: GET
+        ListOrgIncomingRuns:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/organizations/{organization_id}/incoming-runs
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        PresignProofUpload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/proofs/presign
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        SyncWeatherPriority:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/weather/sync
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListDispatchEvents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/events
+            Method: GET
+
+  # ==========================================================================
+  # 8. Async SQS Notifications Worker & EventBridge Weather Sync Scheduler
+  # ==========================================================================
+  DispatchNotificationsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-${Environment}-notifications-worker
+      RetentionInDays: !Ref LogRetentionDays
+
+  DispatchNotificationsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub blanket-run-${Environment}-notifications-worker-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: NotificationsWorkerLogsPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub ${DispatchNotificationsLogGroup.Arn}:*
+        - PolicyName: NotificationsWorkerSQSSNSPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt NotificationsQueue.Arn
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref ColdWaveAlertsTopic
+
+  DispatchNotificationsWorker:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub blanket-run-${Environment}-notifications-worker
+      CodeUri: ../
+      Handler: app.workers.notifications_worker.handler
+      Role: !GetAtt DispatchNotificationsRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref DispatchNotificationsLogGroup
+      Environment:
+        Variables:
+          APP_NAME: Blanket Run API
+          ENVIRONMENT: !Ref Environment
+          SNS_ALERTS_TOPIC_ARN: !Ref ColdWaveAlertsTopic
+      Events:
+        NotificationsQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt NotificationsQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  WeatherSyncLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-${Environment}-weather-sync
+      RetentionInDays: !Ref LogRetentionDays
+
+  WeatherSyncRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub blanket-run-${Environment}-weather-sync-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WeatherSyncLogsPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub ${WeatherSyncLogGroup.Arn}:*
+        - PolicyName: WeatherSyncDispatchPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                  - dynamodb:UpdateItem
+                Resource:
+                  - !GetAtt DonationsTable.Arn
+                  - !Sub ${DonationsTable.Arn}/index/*
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt NotificationsQueue.Arn
+
+  WeatherSyncFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub blanket-run-${Environment}-weather-sync
+      CodeUri: ../
+      Handler: app.workers.weather_sync_worker.handler
+      Role: !GetAtt WeatherSyncRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref WeatherSyncLogGroup
+      Environment:
+        Variables:
+          APP_NAME: Blanket Run API
+          ENVIRONMENT: !Ref Environment
+          DYNAMODB_DONATIONS_TABLE: !Ref DonationsTable
+          SQS_NOTIFICATIONS_QUEUE_URL: !Ref NotificationsQueue
+      Events:
+        ColdWaveSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(30 minutes)
+            Description: Sync shelter cold-wave priorities every 30 minutes
 
 Outputs:
   ApiEndpointUrl:
@@ -972,6 +1277,18 @@ Outputs:
   OrganizationMembershipsTableName:
     Description: DynamoDB OrganizationMemberships table name
     Value: !Ref OrganizationMembershipsTable
+  DonationsTableName:
+    Description: DynamoDB Donations and Dispatch table name
+    Value: !Ref DonationsTable
+  MissionsTableName:
+    Description: DynamoDB Missions table name
+    Value: !Ref MissionsTable
+  MissionParticipationsTableName:
+    Description: DynamoDB MissionParticipations table name
+    Value: !Ref MissionParticipationsTable
+  ColdWaveAlertsTopicArn:
+    Description: SNS topic ARN for cold-wave and mid-route reroute alerts
+    Value: !Ref ColdWaveAlertsTopic
   MediaAssetsBucketName:
     Description: Private S3 Media Assets bucket name
     Value: !Ref MediaAssetsBucket

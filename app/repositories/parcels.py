@@ -10,7 +10,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from app.core.config import Settings, get_settings
-from app.core.exceptions import ConflictError, ExternalServiceError, NotFoundError
+from app.core.exceptions import ConflictError, ExternalServiceError
 from app.db.dynamodb import (
     get_dynamodb_clients,
     is_conditional_check_failed,
@@ -57,8 +57,50 @@ class ParcelsRepository:
             "updated_at": now,
         }
         try:
-            self.table.put_item(Item=parcel, ConditionExpression="attribute_not_exists(SK)")
+            self.client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": self.settings.dynamodb_donations_table,
+                            "Key": serialize_item(
+                                {
+                                    "PK": f"ORG#{donation['organization_id']}",
+                                    "SK": f"DONATION#{donation['donation_id']}",
+                                }
+                            ),
+                            "UpdateExpression": (
+                                "SET available_quantity = available_quantity - :qty,"
+                                " reserved_quantity = if_not_exists(reserved_quantity, :zero)"
+                                " + :qty, updated_at = :now"
+                            ),
+                            "ConditionExpression": (
+                                "#status = :available AND available_quantity >= :qty"
+                            ),
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": serialize_item(
+                                {
+                                    ":qty": committed_quantity,
+                                    ":zero": 0,
+                                    ":available": "AVAILABLE",
+                                    ":now": now,
+                                }
+                            ),
+                        }
+                    },
+                    {
+                        "Put": {
+                            "TableName": self.settings.dynamodb_donations_table,
+                            "Item": serialize_item(parcel),
+                            "ConditionExpression": "attribute_not_exists(SK)",
+                        }
+                    },
+                ]
+            )
         except ClientError as exc:
+            if is_conditional_check_failed(exc):
+                raise ConflictError(
+                    "Insufficient available donation quantity to create parcel."
+                ) from exc
             raise ExternalServiceError("Failed to create parcel.") from exc
         return parcel, token
 
@@ -207,7 +249,10 @@ class ParcelsRepository:
                         "Update": {
                             "TableName": self.settings.dynamodb_donations_table,
                             "Key": serialize_item(
-                                {"PK": f"DONATION#{parcel['donation_id']}", "SK": f"PARCEL#{parcel['parcel_id']}"}
+                                {
+                                    "PK": f"DONATION#{parcel['donation_id']}",
+                                    "SK": f"PARCEL#{parcel['parcel_id']}",
+                                }
                             ),
                             "UpdateExpression": (
                                 "SET #status = :status, collected_quantity = :actual,"
@@ -245,7 +290,12 @@ class ParcelsRepository:
             if is_conditional_check_failed(exc):
                 raise ConflictError("Parcel pickup has already changed.") from exc
             raise ExternalServiceError("Failed to verify parcel pickup.") from exc
-        return {**parcel, **{"status": status, "collected_quantity": actual_quantity, "collected_at": now}}
+        return {
+            **parcel,
+            "status": status,
+            "collected_quantity": actual_quantity,
+            "collected_at": now,
+        }
 
     def get_claim(self, donation_id: str, claim_id: str) -> dict[str, Any] | None:
         resp = self.table.get_item(

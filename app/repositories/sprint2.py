@@ -21,6 +21,7 @@ from app.db.dynamodb import (
     encode_cursor,
     get_dynamodb_clients,
     is_conditional_check_failed,
+    normalize_dynamodb_value,
     serialize_item,
 )
 
@@ -41,11 +42,14 @@ class DonationsRepository:
         now = utc_now()
         donation_id = str(uuid.uuid4())
         quantity = int(payload["quantity"])
+        city_lower = str(payload.get("pickup_city", "")).strip().lower()
         item = {
             "PK": f"ORG#{organization_id}",
             "SK": f"DONATION#{donation_id}",
             "GSI1PK": f"DONATION#{donation_id}",
             "GSI1SK": "METADATA",
+            "GSI2PK": "DONATION_POOL",
+            "GSI2SK": f"AVAILABLE#{city_lower}#{donation_id}",
             "donation_id": donation_id,
             "organization_id": organization_id,
             "created_by": created_by,
@@ -58,12 +62,16 @@ class DonationsRepository:
             "remaining_quantity": int(payload.get("committed_quantity") or quantity),
             "available_quantity": quantity,
             "reserved_quantity": 0,
+            "version": 1,
             "status": "AVAILABLE",
             "created_at": now,
             "updated_at": now,
         }
         try:
-            self.table.put_item(Item=item, ConditionExpression="attribute_not_exists(PK)")
+            self.table.put_item(
+                Item=normalize_dynamodb_value(item),
+                ConditionExpression="attribute_not_exists(PK)",
+            )
             return item
         except ClientError as exc:
             if is_conditional_check_failed(exc):
@@ -123,7 +131,7 @@ class DonationsRepository:
         }
         values[":current_updated_at"] = current["updated_at"]
         if values:
-            kwargs["ExpressionAttributeValues"] = values
+            kwargs["ExpressionAttributeValues"] = normalize_dynamodb_value(values)
         try:
             return self.table.update_item(**kwargs)["Attributes"]
         except ClientError as exc:

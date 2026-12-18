@@ -40,7 +40,12 @@ def test_sam_template_defines_required_resources() -> None:
         "UserProfilesTable": "AWS::DynamoDB::Table",
         "OrganizationsTable": "AWS::DynamoDB::Table",
         "OrganizationMembershipsTable": "AWS::DynamoDB::Table",
+        "DonationsTable": "AWS::DynamoDB::Table",
+        "MissionsTable": "AWS::DynamoDB::Table",
+        "MissionParticipationsTable": "AWS::DynamoDB::Table",
         "MediaAssetsBucket": "AWS::S3::Bucket",
+        "MediaAssetsBucketPolicy": "AWS::S3::BucketPolicy",
+        "ColdWaveAlertsTopic": "AWS::SNS::Topic",
         "NotificationsQueue": "AWS::SQS::Queue",
         "NotificationsDeadLetterQueue": "AWS::SQS::Queue",
         "ProcessingQueue": "AWS::SQS::Queue",
@@ -50,6 +55,8 @@ def test_sam_template_defines_required_resources() -> None:
         "ApiFunctionRole": "AWS::IAM::Role",
         "HttpApi": "AWS::Serverless::HttpApi",
         "ApiFunction": "AWS::Serverless::Function",
+        "DispatchNotificationsWorker": "AWS::Serverless::Function",
+        "WeatherSyncFunction": "AWS::Serverless::Function",
     }
     for name, expected_type in required_resources.items():
         assert name in resources, f"Missing resource {name}"
@@ -84,12 +91,14 @@ def test_iam_role_is_least_privilege() -> None:
     assert trust_stmts[0]["Principal"] == {"Service": "lambda.amazonaws.com"}
     assert trust_stmts[0]["Action"] == "sts:AssumeRole"
 
-    # Verify inline policies are strictly scoped to CloudWatch LogGroup + 4 DynamoDB tables
+    # Verify inline policies are strictly scoped to Logs, DynamoDB, S3 proofs/avatars, and SQS
     policies = props["Policies"]
     policy_by_name = {p["PolicyName"]: p["PolicyDocument"]["Statement"] for p in policies}
     assert set(policy_by_name.keys()) == {
         "CloudWatchLogsScopedPolicy",
         "DynamoDBLeastPrivilegePolicy",
+        "S3MediaScopedPolicy",
+        "SQSScopedPolicy",
     }
 
     cw_stmts = policy_by_name["CloudWatchLogsScopedPolicy"]
@@ -175,10 +184,16 @@ def test_dynamodb_tables_encrypted_and_pay_per_request() -> None:
         "UserProfilesTable",
         "OrganizationsTable",
         "OrganizationMembershipsTable",
+        "DonationsTable",
+        "MissionsTable",
+        "MissionParticipationsTable",
     ):
         props = tpl["Resources"][table_name]["Properties"]
         assert props["BillingMode"] == "PAY_PER_REQUEST"
         assert props["SSESpecification"]["SSEEnabled"] is True
+
+    topic_props = tpl["Resources"]["ColdWaveAlertsTopic"]["Properties"]
+    assert topic_props["KmsMasterKeyId"] == "alias/aws/sns"
 
 
 @pytest.mark.infra
@@ -190,6 +205,7 @@ def test_s3_bucket_blocks_all_public_access_and_encrypts() -> None:
     assert pab["BlockPublicPolicy"] is True
     assert pab["IgnorePublicAcls"] is True
     assert pab["RestrictPublicBuckets"] is True
+    assert props["VersioningConfiguration"]["Status"] == "Enabled"
     sse = props["BucketEncryption"]["ServerSideEncryptionConfiguration"]
     assert sse[0]["ServerSideEncryptionByDefault"]["SSEAlgorithm"] == "AES256"
 
