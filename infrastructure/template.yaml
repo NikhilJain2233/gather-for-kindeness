@@ -709,6 +709,14 @@ Resources:
             Method: PATCH
             Auth:
               Authorizer: CognitoJwtAuthorizer
+        UpdateMyLocation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/users/me/location
+            Method: PUT
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
         ListMyOrganizations:
           Type: HttpApi
           Properties:
@@ -997,6 +1005,38 @@ Resources:
             Method: POST
             Auth:
               Authorizer: CognitoJwtAuthorizer
+        CreateParcelOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/offers
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListNearbyOffers:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/offers/nearby
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        OpenParcelOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/offers/{offer_id}/open
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ConfirmParcelOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/offers/{offer_id}/confirm
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
         # Dispatch: Winter Blanket Relief & Mid-Route Rerouting
         CreateShelterNeed:
           Type: HttpApi
@@ -1071,6 +1111,14 @@ Resources:
           Properties:
             ApiId: !Ref HttpApi
             Path: /api/v1/dispatch/runs/{run_id}
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetDispatchRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{run_id}/route
             Method: GET
             Auth:
               Authorizer: CognitoJwtAuthorizer

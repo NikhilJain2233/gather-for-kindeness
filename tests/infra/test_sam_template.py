@@ -165,11 +165,17 @@ def test_api_gateway_jwt_authorizer_access_logs_and_cors() -> None:
         "CreateUserProfile",
         "GetMyProfile",
         "UpdateMyProfile",
+        "UpdateMyLocation",
         "ListMyOrganizations",
         "CreateOrganization",
         "UpdateOrganization",
         "AddOrganizationMember",
         "ListOrganizationMembers",
+        "CreateParcelOffer",
+        "ListNearbyOffers",
+        "OpenParcelOffer",
+        "ConfirmParcelOffer",
+        "GetDispatchRoute",
     ]
     for event_name in protected_event_names:
         props = events[event_name]["Properties"]

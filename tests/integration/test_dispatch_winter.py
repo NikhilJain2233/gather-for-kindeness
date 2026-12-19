@@ -596,3 +596,119 @@ def test_run_cancel_restores_stock_and_shelter_incoming_lookups(
     ).json()["data"][0]
     assert need_after["in_transit_quantity"] == 0
     assert need_after["remaining_unclaimed_need"] == 15
+
+
+@pytest.mark.integration
+def test_location_update_nearby_offers_and_dispatch_route(
+    client: TestClient, mint_jwt
+) -> None:
+    actors = _setup_winter_actors(client, mint_jwt)
+
+    # Create user profile first, then save coordinates via PUT /users/me/location
+    profile_res = client.post(
+        "/api/v1/users/profile",
+        headers=actors["vol_headers"],
+        json={"full_name": "Route Volunteer", "username": "route_vol_delhi"},
+    )
+    assert profile_res.status_code == 201
+
+    loc_res = client.put(
+        "/api/v1/users/me/location",
+        headers=actors["vol_headers"],
+        json={"latitude": 28.6315, "longitude": 77.2167},
+    )
+    assert loc_res.status_code == 200
+    assert loc_res.json()["data"]["latitude"] == 28.6315
+
+    # Create donation & parcel, then publish a nearby parcel offer
+    don = client.post(
+        f"/api/v1/organizations/{actors['hub_org_id']}/donations",
+        headers=actors["hub_headers"],
+        json={
+            "title": "CP Quilt Lot",
+            "category": "CLOTHING",
+            "quantity": 10,
+            "unit": "BLANKETS",
+            "pickup_city": "Delhi",
+            "pickup_state": "Delhi",
+            "lat": 28.6315,
+            "lng": 77.2167,
+        },
+    ).json()["data"]
+
+    parcel = client.post(
+        f"/api/v1/parcels/donations/{don['donation_id']}",
+        headers=actors["hub_headers"],
+        json={"item_type": "BLANKET", "committed_quantity": 4},
+    ).json()["data"]
+
+    offer = client.post(
+        "/api/v1/parcels/offers",
+        headers=actors["hub_headers"],
+        json={
+            "donation_id": don["donation_id"],
+            "parcel_ids": [parcel["parcel_id"]],
+            "latitude": 28.6318,
+            "longitude": 77.2170,
+            "radius_meters": 5000,
+        },
+    )
+    assert offer.status_code == 200
+    offer_id = offer.json()["data"]["offer_id"]
+
+    nearby = client.get(
+        "/api/v1/parcels/offers/nearby",
+        params={"latitude": 28.6315, "longitude": 77.2167, "radius_meters": 5000},
+        headers=actors["vol_headers"],
+    )
+    assert nearby.status_code == 200
+    assert any(o["offer_id"] == offer_id for o in nearby.json()["data"])
+
+    # Verify missing offer returns 404 (not 500 NameError)
+    missing = client.post(
+        "/api/v1/parcels/offers/nonexistent-id/open",
+        headers=actors["vol_headers"],
+    )
+    assert missing.status_code == 404
+
+    opened = client.post(
+        f"/api/v1/parcels/offers/{offer_id}/open",
+        headers=actors["vol_headers"],
+    )
+    assert opened.status_code == 200
+    confirmed = client.post(
+        f"/api/v1/parcels/offers/{offer_id}/confirm",
+        headers=actors["vol_headers"],
+    )
+    assert confirmed.status_code == 200
+
+    # Dispatch route endpoint returns pickup and destination points cleanly
+    need = client.post(
+        f"/api/v1/dispatch/organizations/{actors['shelter_a_org_id']}/needs",
+        headers=actors["shelter_a_headers"],
+        json={
+            "title": "Yamuna Jackets",
+            "item_category": "THERMAL_JACKETS",
+            "needed_quantity": 6,
+            "min_temp_c": 6.0,
+            "lat": 28.6410,
+            "lng": 77.2350,
+        },
+    ).json()["data"]
+    claim = client.post(
+        "/api/v1/dispatch/claims",
+        headers=actors["vol_headers"],
+        json={
+            "donation_id": don["donation_id"],
+            "shelter_need_id": need["need_id"],
+            "quantity": 4,
+            "vehicle_type": "SCOOTER",
+        },
+    ).json()["data"]
+    route_res = client.get(
+        f"/api/v1/dispatch/runs/{claim['run']['run_id']}/route",
+        headers=actors["vol_headers"],
+    )
+    assert route_res.status_code == 200
+    assert route_res.json()["data"]["pickup"]["lat"] == 28.6315
+    assert route_res.json()["data"]["destination"]["lat"] == 28.6410

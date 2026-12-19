@@ -1,21 +1,21 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import secrets
 import uuid
-import math
-from datetime import timedelta
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from app.core.config import Settings, get_settings
-from app.core.exceptions import ConflictError, ExternalServiceError
+from app.core.exceptions import ConflictError, ExternalServiceError, NotFoundError
 from app.db.dynamodb import (
     get_dynamodb_clients,
     is_conditional_check_failed,
+    normalize_dynamodb_value,
     serialize_item,
 )
 
@@ -35,7 +35,6 @@ def geohash(latitude: float, longitude: float, precision: int = 5) -> str:
     lat_interval = [-90.0, 90.0]
     lon_interval = [-180.0, 180.0]
     geohash_value = ""
-    bits = 0
     bit = 0
     ch = 0
     is_even = True
@@ -110,12 +109,17 @@ class ParcelsRepository:
             "updated_at": now,
         }
         try:
-            self.table.put_item(Item=offer, ConditionExpression="attribute_not_exists(SK)")
+            self.table.put_item(
+                Item=normalize_dynamodb_value(offer),
+                ConditionExpression="attribute_not_exists(SK)",
+            )
         except ClientError as exc:
             raise ExternalServiceError("Failed to create nearby offer.") from exc
         return offer
 
-    def nearby_offers(self, latitude: float, longitude: float, radius_meters: int) -> list[dict[str, Any]]:
+    def nearby_offers(
+        self, latitude: float, longitude: float, radius_meters: int
+    ) -> list[dict[str, Any]]:
         prefix = geohash(latitude, longitude)
         resp = self.table.query(
             IndexName="GSI2",
@@ -147,7 +151,8 @@ class ParcelsRepository:
                 ),
                 ConditionExpression=(
                     "#status = :open OR "
-                    "(#status = :locked AND (attribute_not_exists(locked_until) OR locked_until < :now))"
+                    "(#status = :locked AND "
+                    "(attribute_not_exists(locked_until) OR locked_until < :now))"
                 ),
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues={
