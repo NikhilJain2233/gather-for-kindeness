@@ -2,31 +2,58 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { CheckCircle2, ArrowRight, ArrowLeft } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Compass,
+  Eye,
+  EyeOff,
+  HeartHandshake,
+  MailCheck,
+  PackagePlus,
+  Truck,
+} from "lucide-react";
 import { apiFetch } from "../../lib/api";
 
-const steps = ["1. Details", "2. Role", "3. Interests", "4. Avatar", "5. Welcome"];
+type ContributionRole = "VOLUNTEER_RUNNER" | "DONATION_SORTER" | "SHELTER_SUPPORT";
 
-const roles = [
-  { id: "VOLUNTEER_RUNNER", title: "Volunteer runner", desc: "Pick up and deliver useful supplies" },
-  { id: "DONATION_SORTER", title: "Donation helper", desc: "Sort and prepare community donations" },
-  { id: "SHELTER_SUPPORT", title: "Shelter support", desc: "Help local shelters coordinate what they need" },
-];
+interface IntentOption {
+  id: ContributionRole;
+  title: string;
+  desc: string;
+  nextPath: string;
+  nextLabel: string;
+  icon: typeof Truck;
+}
 
-const interestsList = [
-  "Winter Blanket Drives",
-  "Cold-Wave Night Relief",
-  "Mid-Route Rerouting",
-  "Collection Hub Sorting",
-  "Shelter Coordination",
-];
-
-const avatars = [
-  { id: "runner-fox", label: "Runner Fox", mark: "F", color: "bg-amber-100 text-amber-800" },
-  { id: "warm-owl", label: "Warm Owl", mark: "O", color: "bg-blue-100 text-blue-800" },
-  { id: "night-ranger", label: "Night Ranger", mark: "N", color: "bg-indigo-100 text-indigo-800" },
-  { id: "winter-bear", label: "Winter Bear", mark: "B", color: "bg-rose-100 text-rose-800" },
+const INTENTS: IntentOption[] = [
+  {
+    id: "VOLUNTEER_RUNNER",
+    title: "Deliver blankets",
+    desc: "Claim bundles and complete pickup/drop-off runs.",
+    nextPath: "/dispatch",
+    nextLabel: "Opens Dispatch Board",
+    icon: Truck,
+  },
+  {
+    id: "DONATION_SORTER",
+    title: "Donate or run a hub",
+    desc: "Register donated bundles and prepare pickups.",
+    nextPath: "/donor/new",
+    nextLabel: "Opens New Donation",
+    icon: PackagePlus,
+  },
+  {
+    id: "SHELTER_SUPPORT",
+    title: "Coordinate a shelter",
+    desc: "Post urgent blanket needs and track incoming runs.",
+    nextPath: "/shelters",
+    nextLabel: "Opens Shelters & Triage",
+    icon: Compass,
+  },
 ];
 
 async function responseError(response: Response, fallback: string) {
@@ -39,17 +66,17 @@ async function responseError(response: Response, fallback: string) {
   if (typeof message === "string" && message.trim()) return message;
 
   if (response.status === 404) {
-    return `${fallback} The auth API route was not found; check the backend URL and API prefix.`;
+    return `${fallback} The authentication endpoint could not be found.`;
   }
   if (response.status >= 500) {
-    return `${fallback} The API returned HTTP ${response.status}. Check that the backend is running at localhost:8000 and Cognito is configured.`;
+    return `${fallback} The authentication service returned HTTP ${response.status}. Please try again shortly.`;
   }
   return `${fallback} (HTTP ${response.status}).`;
 }
 
 function requestError(error: unknown, fallback: string) {
   if (error instanceof TypeError && /fetch/i.test(error.message)) {
-    return "Cannot reach the auth API. Start the backend at localhost:8000 and check its Cognito configuration.";
+    return "Unable to reach the authentication service. Check your connection and try again.";
   }
   return error instanceof Error ? error.message : fallback;
 }
@@ -63,32 +90,48 @@ function makeUsername(fullName: string, email: string) {
   return `${seed || "helper"}-${crypto.randomUUID().slice(0, 6)}`;
 }
 
+function getPasswordChecks(password: string) {
+  return [
+    { id: "len", label: "10+ characters", met: password.length >= 10 },
+    { id: "upper", label: "Uppercase letter", met: /[A-Z]/.test(password) },
+    { id: "lower", label: "Lowercase letter", met: /[a-z]/.test(password) },
+    { id: "num", label: "Number", met: /\d/.test(password) },
+    { id: "sym", label: "Symbol", met: /[^A-Za-z0-9]/.test(password) },
+  ];
+}
+
 export default function RegisterPage() {
   const router = useRouter();
-  const [step, setStep] = useState(0);
+  const [stage, setStage] = useState<"details" | "verify" | "done">("details");
+  const [role, setRole] = useState<ContributionRole>("VOLUNTEER_RUNNER");
   const [fullName, setFullName] = useState("");
+  const [city, setCity] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [city, setCity] = useState("Delhi");
-  const [role, setRole] = useState(roles[0].id);
-  const [interests, setInterests] = useState<string[]>(["Winter Blanket Drives"]);
-  const [avatar, setAvatar] = useState(avatars[0].id);
+  const [showPassword, setShowPassword] = useState(false);
   const [username, setUsername] = useState("");
   const [confirmationCode, setConfirmationCode] = useState("");
+  const [deliveryTarget, setDeliveryTarget] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [accountCreated, setAccountCreated] = useState(false);
-  const [emailVerified, setEmailVerified] = useState(false);
-  const [profileSaved, setProfileSaved] = useState(false);
 
-  function toggleInterest(item: string) {
-    setInterests((prev) =>
-      prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]
-    );
-  }
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((seconds) => Math.max(0, seconds - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
 
-  async function saveProfile(accessToken: string) {
+  const selectedIntent = INTENTS.find((item) => item.id === role) ?? INTENTS[0];
+  const passwordChecks = getPasswordChecks(password);
+  const passwordValid = passwordChecks.every((check) => check.met);
+  const isDuplicateAccount = /already exists|already registered|usernameexists/i.test(error);
+
+  async function saveProfileAndRedirect(accessToken: string) {
     const profileUsername = username || makeUsername(fullName, email);
     setUsername(profileUsername);
     const response = await apiFetch("/v1/users/profile", {
@@ -98,64 +141,92 @@ export default function RegisterPage() {
         full_name: fullName.trim(),
         username: profileUsername,
         city: city.trim(),
-        interests,
+        interests: [],
         contribution_role: role,
-        avatar_key: avatar,
       }),
     });
     if (!response.ok) {
       throw new Error(await responseError(response, "Your profile could not be saved."));
     }
-    setProfileSaved(true);
-    router.replace("/dashboard");
+    setStage("done");
+    router.replace(selectedIntent.nextPath);
   }
 
   async function signInAndSaveProfile() {
     const response = await apiFetch("/v1/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email: email.trim(), password }),
     });
     if (!response.ok) {
-      throw new Error(await responseError(response, "Email verified, but sign-in could not be completed."));
+      throw new Error(
+        await responseError(response, "Email verified, but sign-in could not be completed.")
+      );
     }
     const body = await response.json();
     const accessToken = body.data.access_token as string;
     localStorage.setItem("blanket-run-token", accessToken);
-    await saveProfile(accessToken);
+    await saveProfileAndRedirect(accessToken);
   }
 
-  async function completeRegistration() {
-    setSubmitting(true);
+  async function handleCreateAccount(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setError("");
     setNotice("");
+
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim();
+    const trimmedCity = city.trim();
+
+    if (trimmedName.length < 2) {
+      setError("Enter your full name (at least 2 characters).");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    if (!trimmedCity) {
+      setError("Enter your city so we can show relevant nearby needs.");
+      return;
+    }
+    if (!passwordValid) {
+      setError("Meet all five password requirements before creating your account.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
       const response = await apiFetch("/v1/auth/register", {
         method: "POST",
         body: JSON.stringify({
-          email,
+          email: trimmedEmail,
           password,
         }),
       });
       if (!response.ok) {
-        throw new Error(await responseError(response, "Registration failed."));
+        throw new Error(await responseError(response, "Could not create your account."));
       }
       const body = await response.json();
-      setAccountCreated(true);
-      setStep(4);
-      if (body.data.user_confirmed) {
+      setDeliveryTarget(body.data?.code_delivery_destination || trimmedEmail);
+
+      if (body.data?.user_confirmed) {
         setEmailVerified(true);
         await signInAndSaveProfile();
-      } else {
-        setNotice(`We sent a verification code to ${email}.`);
+        return;
       }
+
+      setStage("verify");
+      setResendCooldown(30);
+      setNotice(`Verification code sent to ${body.data?.code_delivery_destination || trimmedEmail}.`);
     } catch (err) {
-      setError(requestError(err, "We couldn't complete account setup. Please try again."));
+      setError(requestError(err, "We could not complete account creation. Please try again."));
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function verifyEmailAndFinish() {
+  async function handleVerify(event?: React.FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
     setSubmitting(true);
     setError("");
     setNotice("");
@@ -163,34 +234,39 @@ export default function RegisterPage() {
       if (!emailVerified) {
         const response = await apiFetch("/v1/auth/verify-email", {
           method: "POST",
-          body: JSON.stringify({ email, confirmation_code: confirmationCode.trim() }),
+          body: JSON.stringify({
+            email: email.trim(),
+            confirmation_code: confirmationCode.trim(),
+          }),
         });
         if (!response.ok) {
-          throw new Error(await responseError(response, "That code could not be verified."));
+          throw new Error(await responseError(response, "That verification code was not accepted."));
         }
         setEmailVerified(true);
       }
       await signInAndSaveProfile();
     } catch (err) {
-      setError(requestError(err, "We couldn't finish setting up your account."));
+      setError(requestError(err, "We could not finish setting up your account."));
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function resendVerificationCode() {
+  async function handleResend() {
+    if (resendCooldown > 0) return;
     setSubmitting(true);
     setError("");
     setNotice("");
     try {
       const response = await apiFetch("/v1/auth/resend-verification", {
         method: "POST",
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email: email.trim() }),
       });
       if (!response.ok) {
         throw new Error(await responseError(response, "A new code could not be sent."));
       }
-      setNotice(`If an unverified account exists, a new code was sent to ${email}.`);
+      setResendCooldown(30);
+      setNotice(`If an unverified account exists for ${email.trim()}, a new code was sent.`);
     } catch (err) {
       setError(requestError(err, "A new code could not be sent."));
     } finally {
@@ -198,92 +274,137 @@ export default function RegisterPage() {
     }
   }
 
-  function continueFromDetails() {
-    setError("");
-    if (fullName.trim().length < 2) return setError("Enter your full name to continue.");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError("Enter a valid email address.");
-    if (password.length < 8) return setError("Use a password with at least 8 characters.");
-    if (!city.trim()) return setError("Enter your city to see nearby ways to help.");
-    setStep(1);
-  }
-
-  function continueFromInterests() {
-    setError("");
-    if (!interests.length) return setError("Choose at least one interest to continue.");
-    setStep(3);
-  }
-
   return (
-    <main className="auth-page px-4 py-8 sm:py-10">
-      <div className="mx-auto max-w-3xl">
-        <div className="flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-2xl bg-[var(--lime)] text-sm font-extrabold text-[var(--ink)]">
-              BR
-            </div>
-            <div>
-              <p className="text-sm font-extrabold">Blanket Run</p>
-              <p className="hidden text-xs text-[var(--muted)] sm:block">Create your volunteer profile</p>
-            </div>
-          </Link>
-          <div className="flex flex-col items-end gap-2">
-            <span className="rounded-full bg-[#202a16] px-3 py-1 text-xs font-extrabold text-[var(--lime)]">
-              Step {step + 1} of 5
+    <main className="auth-page min-h-screen px-4 py-6 sm:py-10">
+      <div className="mx-auto max-w-2xl">
+        {/* Consistent Header */}
+        <header className="flex items-center justify-between gap-4">
+          <Link href="/" className="inline-flex items-center gap-2.5">
+            <span className="grid h-10 w-10 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]">
+              <HeartHandshake className="h-5 w-5" />
             </span>
-            <Link href="/login" className="auth-link whitespace-nowrap text-xs font-semibold">
-              <span className="sm:hidden">Sign in</span>
-              <span className="hidden sm:inline">Already a member? Sign in</span>
-            </Link>
-          </div>
+            <span>
+              <span className="block text-sm font-extrabold leading-tight">Blanket Run</span>
+              <span className="hidden text-xs text-[var(--muted)] sm:block">
+                Winter Relief Dispatch
+              </span>
+            </span>
+          </Link>
+          <Link href="/login" className="auth-link whitespace-nowrap text-xs font-bold sm:text-sm">
+            Already have an account? Sign in
+          </Link>
+        </header>
+
+        {/* Compact 2-step indicator */}
+        <div className="mt-6 flex items-center gap-3 text-xs font-bold">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 ${
+              stage === "details"
+                ? "bg-[var(--lime)] text-[var(--ink)]"
+                : "bg-[#1f2b14] text-[var(--lime)]"
+            }`}
+          >
+            {stage === "details" ? "1" : <Check className="h-3.5 w-3.5" />}
+            Account & role
+          </span>
+          <span className="h-px flex-1 bg-[var(--line)]" aria-hidden="true" />
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 ${
+              stage === "verify"
+                ? "bg-[var(--lime)] text-[var(--ink)]"
+                : stage === "done"
+                  ? "bg-[#1f2b14] text-[var(--lime)]"
+                  : "bg-[var(--surface-raised)] text-[var(--muted)]"
+            }`}
+          >
+            {stage === "done" ? <Check className="h-3.5 w-3.5" /> : "2"}
+            Verify email
+          </span>
         </div>
 
-        {/* Stepper */}
-        <div className="auth-card mt-6 p-3 sm:p-4">
-          <div className="grid grid-cols-5 gap-2">
-            {steps.map((label, idx) => (
-              <div
-                key={label}
-                className={`auth-step px-2 py-2 text-center text-[10px] font-bold sm:text-xs ${
-                  idx === step
-                    ? "auth-step-current"
-                    : idx < step
-                      ? "auth-step-complete"
-                      : ""
-                }`}
-              >
-                {label}
-              </div>
-            ))}
-          </div>
-          <div className="auth-progress-track mt-3 h-1.5 w-full overflow-hidden rounded-full">
-            <div
-              className="auth-progress-fill h-full rounded-full transition-all"
-              style={{ width: `${((step + 1) / 5) * 100}%` }}
-            />
-          </div>
-        </div>
-
-        <div className="auth-card mt-6 p-5 sm:p-8">
-          {step === 0 && (
-            <div>
-              <p className="auth-eyebrow">Step 1 · Account details</p>
-              <h1 className="mt-1 text-2xl font-extrabold">Create your account</h1>
-              <p className="mt-1 text-sm text-[var(--muted)]">
-                Add your details so we can connect you with help in your city.
+        <section className="auth-card mt-5 p-5 sm:p-8">
+          {stage === "details" && (
+            <form onSubmit={(e) => void handleCreateAccount(e)} noValidate>
+              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+                Get started in 30 seconds
+              </h1>
+              <p className="mt-1.5 text-sm text-[var(--muted)]">
+                Pick how you want to help and create your account. We will take you straight there after verification.
               </p>
+
+              {/* Functional Intent Selector */}
+              <fieldset className="mt-6">
+                <legend className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                  How are you helping today?
+                </legend>
+                <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
+                  {INTENTS.map((item) => {
+                    const Icon = item.icon;
+                    const active = role === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setRole(item.id)}
+                        aria-pressed={active}
+                        className={`flex flex-col rounded-2xl border p-3.5 text-left transition ${
+                          active
+                            ? "border-[var(--lime)] bg-[#1c2615] text-[var(--cream)]"
+                            : "border-[var(--line)] bg-[#0f0f0f] text-[var(--cream)] hover:border-[#6a6a63]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`grid h-8 w-8 place-items-center rounded-xl ${
+                              active
+                                ? "bg-[var(--lime)] text-[var(--ink)]"
+                                : "bg-[var(--surface-raised)] text-[var(--muted)]"
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          {active && <Check className="h-4 w-4 text-[var(--lime)]" />}
+                        </div>
+                        <span className="mt-3 text-sm font-bold leading-snug">{item.title}</span>
+                        <span className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                          {item.desc}
+                        </span>
+                        <span className="mt-2.5 text-[11px] font-semibold text-[var(--lime)]">
+                          {item.nextLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {/* Compact 4-field Form */}
               <div className="mt-6 grid gap-4 sm:grid-cols-2">
-                <label className="text-xs font-bold text-[var(--muted)]">
+                <label className="block text-xs font-bold text-[var(--muted)]">
                   Full name
                   <input
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     autoComplete="name"
-                    placeholder="Your full name"
-                    className="auth-input mt-1.5 px-3 py-2.5 text-sm"
+                    placeholder="Priya Sharma"
+                    className="auth-input mt-1.5 px-3.5 py-3 text-base font-normal sm:text-sm"
                     required
                   />
                 </label>
-                <label className="text-xs font-bold text-[var(--muted)]">
+
+                <label className="block text-xs font-bold text-[var(--muted)]">
+                  City
+                  <input
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    autoComplete="address-level2"
+                    placeholder="e.g. Delhi"
+                    className="auth-input mt-1.5 px-3.5 py-3 text-base font-normal sm:text-sm"
+                    required
+                  />
+                </label>
+
+                <label className="block text-xs font-bold text-[var(--muted)] sm:col-span-2">
                   Email
                   <input
                     type="email"
@@ -291,210 +412,188 @@ export default function RegisterPage() {
                     onChange={(e) => setEmail(e.target.value)}
                     autoComplete="email"
                     placeholder="you@example.com"
-                    className="auth-input mt-1.5 px-3 py-2.5 text-sm"
+                    className="auth-input mt-1.5 px-3.5 py-3 text-base font-normal sm:text-sm"
                     required
                   />
                 </label>
-                <label className="text-xs font-bold text-[var(--muted)]">
+
+                <label className="block text-xs font-bold text-[var(--muted)] sm:col-span-2">
                   Password
+                  <div className="relative mt-1.5">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete="new-password"
+                      placeholder="Create a strong password"
+                      className="auth-input py-3 pl-3.5 pr-11 text-base font-normal sm:text-sm"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((value) => !value)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-[var(--muted)] hover:text-[var(--cream)]"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+
+                  {/* Live Cognito Password Policy Checklist */}
+                  <ul className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1.5" aria-live="polite">
+                    {passwordChecks.map((check) => (
+                      <li
+                        key={check.id}
+                        className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                          check.met ? "text-[var(--lime)]" : "text-[var(--muted)]"
+                        }`}
+                      >
+                        <Check
+                          className={`h-3 w-3 ${check.met ? "opacity-100" : "opacity-35"}`}
+                        />
+                        {check.label}
+                      </li>
+                    ))}
+                  </ul>
+                </label>
+              </div>
+
+              {error && (
+                <div className="auth-error mt-5 p-3 text-sm font-medium" role="alert">
+                  <p>{error}</p>
+                  {isDuplicateAccount && (
+                    <Link href="/login" className="mt-1.5 inline-block underline">
+                      Sign in instead
+                    </Link>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="auth-button-primary mt-6 w-full text-sm"
+              >
+                {submitting ? "Creating account..." : "Create account & continue"}
+                {!submitting && <ArrowRight className="h-4 w-4" />}
+              </button>
+
+              <p className="mt-4 text-center text-xs text-[var(--muted)]">
+                Just exploring?{" "}
+                <Link href="/explore" className="auth-link font-semibold">
+                  View live relief map without an account
+                </Link>
+              </p>
+            </form>
+          )}
+
+          {stage === "verify" && (
+            <form onSubmit={(e) => void handleVerify(e)} className="mx-auto max-w-md py-2">
+              <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#1f2b14] text-[var(--lime)]">
+                <MailCheck className="h-6 w-6" />
+              </div>
+              <h1 className="mt-4 text-center text-2xl font-bold">Verify your email</h1>
+              <p className="mt-2 text-center text-sm text-[var(--muted)]">
+                {emailVerified
+                  ? "Email confirmed. Click below to finish saving your profile."
+                  : (
+                    <>
+                      Enter the code sent to{" "}
+                      <strong className="text-[var(--cream)]">{deliveryTarget || email}</strong>.
+                      After verifying, you will land on{" "}
+                      <strong className="text-[var(--lime)]">{selectedIntent.nextPath}</strong>.
+                    </>
+                  )}
+              </p>
+
+              {!emailVerified && (
+                <label className="mt-6 block text-xs font-bold text-[var(--muted)]">
+                  Verification code
                   <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="new-password"
-                    minLength={8}
-                    placeholder="At least 8 characters"
-                    className="auth-input mt-1.5 px-3 py-2.5 text-sm"
+                    value={confirmationCode}
+                    onChange={(event) => setConfirmationCode(event.target.value)}
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    maxLength={20}
+                    placeholder="123456"
+                    className="auth-input mt-1.5 px-3 py-3 text-center text-xl font-bold tracking-[0.25em]"
+                    autoFocus
                     required
                   />
                 </label>
-                <label className="text-xs font-bold text-[var(--muted)]">
-                  City
-                  <input
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    autoComplete="address-level2"
-                    placeholder="Your city"
-                    className="auth-input mt-1.5 px-3 py-2.5 text-sm"
-                  />
-                </label>
-              </div>
-            </div>
-          )}
-
-          {step === 1 && (
-            <div>
-              <p className="auth-eyebrow">Step 2 · Your role</p>
-              <h1 className="mt-1 text-2xl font-extrabold">How would you like to help?</h1>
-              <p className="mt-1 text-sm text-[var(--muted)]">This helps us suggest relevant activities. Account permissions are assigned separately.</p>
-              <div className="mt-5 grid gap-3">
-                {roles.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => setRole(r.id)}
-                    aria-pressed={role === r.id}
-                    className="auth-choice w-full p-4 text-left"
-                  >
-                    <p className="font-bold">{r.title}</p>
-                    <p className="mt-0.5 text-sm text-[var(--muted)]">{r.desc}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {step === 2 && (
-            <div>
-              <p className="auth-eyebrow">Step 3 · Your interests</p>
-              <h1 className="mt-1 text-2xl font-extrabold">What would you like to help with?</h1>
-              <div className="mt-5 flex flex-wrap gap-2.5">
-                {interestsList.map((item) => {
-                  const selected = interests.includes(item);
-                  return (
-                    <button
-                      key={item}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => toggleInterest(item)}
-                      className={`rounded-full border px-4 py-2 text-sm font-semibold transition ${
-                        selected
-                          ? "border-[var(--lime)] bg-[var(--lime)] text-[var(--ink)]"
-                          : "border-[var(--line)] bg-[var(--surface)] text-[var(--cream)] hover:border-[#77766f]"
-                      }`}
-                    >
-                      {item}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {step === 3 && (
-            <div>
-              <p className="auth-eyebrow">Step 4 · Your avatar</p>
-              <h1 className="mt-1 text-2xl font-extrabold">Choose a community avatar</h1>
-              <p className="mt-1 text-sm text-[var(--muted)]">You can change this later in your profile.</p>
-              <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {avatars.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    aria-pressed={avatar === a.id}
-                    onClick={() => setAvatar(a.id)}
-                    className="auth-choice p-4 text-center text-sm font-bold"
-                  >
-                    <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[var(--lime)] text-lg font-extrabold text-[var(--ink)]">{a.mark}</span>
-                    <span className="mt-2 block">{a.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {step === 4 && (
-            <div className="text-center py-4">
-              {profileSaved ? (
-                <>
-                  <CheckCircle2 className="mx-auto h-12 w-12 text-[var(--lime)]" />
-                  <h1 className="mt-3 text-2xl font-extrabold">Welcome to Blanket Run, {fullName.split(" ")[0]}!</h1>
-                  <p className="mt-2 text-sm text-[var(--muted)]">Your email is verified and your volunteer profile is ready.</p>
-                  <Link href="/dashboard" className="auth-button-primary mt-6">Go to your dashboard <ArrowRight className="h-4 w-4" /></Link>
-                </>
-              ) : emailVerified ? (
-                <>
-                  <CheckCircle2 className="mx-auto h-12 w-12 text-[var(--lime)]" />
-                  <h1 className="mt-3 text-2xl font-extrabold">Email verified</h1>
-                  <p className="mt-2 text-sm text-[var(--muted)]">Finish saving your volunteer profile to get started.</p>
-                  <button type="button" className="auth-button-primary mt-6" disabled={submitting} onClick={() => void verifyEmailAndFinish()}>
-                    {submitting ? "Finishing setup..." : "Finish profile setup"}
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                </>
-              ) : accountCreated ? (
-                <div className="mx-auto max-w-md text-left">
-                  <p className="auth-eyebrow text-center">Step 5 · Verify your email</p>
-                  <h1 className="mt-1 text-center text-2xl font-extrabold">Check your inbox</h1>
-                  <p className="mt-2 text-center text-sm text-[var(--muted)]">Enter the code we sent to <strong className="text-[var(--cream)]">{email}</strong> to activate your account.</p>
-                  <label className="mt-6 block text-xs font-bold text-[var(--muted)]">
-                    Verification code
-                    <input
-                      value={confirmationCode}
-                      onChange={(event) => setConfirmationCode(event.target.value)}
-                      autoComplete="one-time-code"
-                      inputMode="numeric"
-                      maxLength={20}
-                      placeholder="Enter the code from your email"
-                      className="auth-input mt-1.5 px-3 py-3 text-center text-lg tracking-[0.2em]"
-                    />
-                  </label>
-                  <button type="button" className="auth-button-primary mt-4 w-full" disabled={submitting || !confirmationCode.trim()} onClick={() => void verifyEmailAndFinish()}>
-                    {submitting ? "Verifying..." : "Verify and finish"}
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button type="button" className="auth-link mt-4 w-full text-center text-sm font-bold" disabled={submitting} onClick={() => void resendVerificationCode()}>
-                    Send a new code
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <h1 className="text-2xl font-extrabold">Ready to join?</h1>
-                  <p className="mt-2 text-sm text-[var(--muted)]">Create your account to continue.</p>
-                </>
               )}
-            </div>
-          )}
 
-          {notice && (
-            <p className="auth-notice mt-4 p-3 text-sm font-medium">
-              {notice}
-            </p>
-          )}
+              {notice && (
+                <p className="auth-notice mt-4 p-3 text-xs font-medium" role="status">
+                  {notice}
+                </p>
+              )}
 
-          {error && (
-            <p className="auth-error mt-4 p-3 text-sm font-medium">
-              {error}
-            </p>
-          )}
+              {error && (
+                <p className="auth-error mt-4 p-3 text-sm font-medium" role="alert">
+                  {error}
+                </p>
+              )}
 
-          {step < 4 && (
-            <div className="mt-8 flex items-center justify-between border-t border-[var(--line)] pt-5">
               <button
-                type="button"
-                disabled={step === 0}
-                onClick={() => setStep((s) => Math.max(0, s - 1))}
-                className="auth-button-secondary text-sm disabled:opacity-40"
+                type="submit"
+                disabled={submitting || (!emailVerified && !confirmationCode.trim())}
+                className="auth-button-primary mt-5 w-full text-sm"
               >
-                <ArrowLeft className="h-4 w-4" />
-                Back
+                {submitting
+                  ? emailVerified
+                    ? "Saving profile..."
+                    : "Verifying..."
+                  : emailVerified
+                    ? "Finish & continue"
+                    : "Verify & continue"}
+                {!submitting && <ArrowRight className="h-4 w-4" />}
               </button>
-              {step < 3 ? (
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4 text-xs">
                 <button
                   type="button"
                   onClick={() => {
-                    if (step === 0) continueFromDetails();
-                    else if (step === 2) continueFromInterests();
-                    else setStep((s) => s + 1);
+                    setStage("details");
+                    setError("");
+                    setNotice("");
                   }}
-                  className="auth-button-primary text-sm"
+                  disabled={submitting || emailVerified}
+                  className="inline-flex items-center gap-1.5 font-semibold text-[var(--muted)] hover:text-[var(--cream)] disabled:opacity-40"
                 >
-                  Continue
-                  <ArrowRight className="h-4 w-4" />
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Use a different email
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={submitting || !email || !password || !fullName || !city.trim()}
-                  onClick={() => void completeRegistration()}
-                  className="auth-button-primary text-sm"
-                >
-                  {submitting ? "Creating account..." : "Finish & Create Account"}
-                </button>
-              )}
+                {!emailVerified && (
+                  <button
+                    type="button"
+                    onClick={() => void handleResend()}
+                    disabled={submitting || resendCooldown > 0}
+                    className="auth-link font-bold disabled:text-[var(--muted)] disabled:no-underline"
+                  >
+                    {resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : "Resend code"}
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+
+          {stage === "done" && (
+            <div className="py-6 text-center">
+              <CheckCircle2 className="mx-auto h-12 w-12 text-[var(--lime)]" />
+              <h1 className="mt-3 text-2xl font-bold">
+                Welcome, {fullName.trim().split(" ")[0] || "neighbor"}
+              </h1>
+              <p className="mt-2 text-sm text-[var(--muted)]">
+                Your profile is ready. Taking you to {selectedIntent.nextPath}...
+              </p>
+              <Link href={selectedIntent.nextPath} className="auth-button-primary mt-6 text-sm">
+                Continue now
+                <ArrowRight className="h-4 w-4" />
+              </Link>
             </div>
           )}
-        </div>
+        </section>
       </div>
     </main>
   );
