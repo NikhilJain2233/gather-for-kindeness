@@ -55,37 +55,57 @@ export default function DispatchPage() {
   const [uploadingProof, setUploadingProof] = useState(false);
   const [submittingAction, setSubmittingAction] = useState(false);
 
+  const fetchSnapshot = useCallback(async () => {
+    const [matchRes, needsRes, eventsRes] = await Promise.all([
+      fetchDispatchMatches({ city: city.trim() || undefined, vehicleType, limit: 12 }),
+      fetchShelterNeeds({ status: "OPEN", limit: 50 }),
+      fetchDispatchEvents(20),
+    ]);
+    const token =
+      typeof window !== "undefined" ? localStorage.getItem("blanket-run-token") : null;
+    const myRunsRes = token ? await fetchMyRuns() : [];
+    return { matchRes, needsRes, eventsRes, myRunsRes };
+  }, [city, vehicleType]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [matchRes, needsRes, eventsRes] = await Promise.all([
-        fetchDispatchMatches({ city: city.trim() || undefined, vehicleType, limit: 12 }),
-        fetchShelterNeeds({ status: "OPEN", limit: 50 }),
-        fetchDispatchEvents(20),
-      ]);
+      const { matchRes, needsRes, eventsRes, myRunsRes } = await fetchSnapshot();
       setMatches(matchRes);
       setOpenNeeds(needsRes);
       setEvents(eventsRes);
-
-      const token =
-        typeof window !== "undefined" ? localStorage.getItem("blanket-run-token") : null;
-      if (token) {
-        const myRunsRes = await fetchMyRuns();
-        setRuns(myRunsRes);
-      } else {
-        setRuns([]);
-      }
+      setRuns(myRunsRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load dispatch board.");
     } finally {
       setLoading(false);
     }
-  }, [city, vehicleType]);
+  }, [fetchSnapshot]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    let cancelled = false;
+    fetchSnapshot()
+      .then(({ matchRes, needsRes, eventsRes, myRunsRes }) => {
+        if (cancelled) return;
+        setMatches(matchRes);
+        setOpenNeeds(needsRes);
+        setEvents(eventsRes);
+        setRuns(myRunsRes);
+        setError("");
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load dispatch board.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchSnapshot]);
 
   function openClaim(match: DispatchMatch) {
     setSelectedMatch(match);

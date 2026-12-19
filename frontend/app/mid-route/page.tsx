@@ -33,41 +33,63 @@ export default function MidRoutePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const fetchMidRouteSnapshot = useCallback(async () => {
+    const openNeeds = await fetchShelterNeeds({ status: "OPEN", limit: 50 });
+    const token =
+      typeof window !== "undefined" ? localStorage.getItem("blanket-run-token") : null;
+    const myRuns = token ? await fetchMyRuns() : [];
+    const active = myRuns.filter(
+      (r) => r.status === "REROUTE_NEEDED" || r.status === "IN_TRANSIT"
+    );
+    return { openNeeds, active };
+  }, []);
+
+  const applySnapshot = useCallback(
+    (openNeeds: ShelterNeed[], active: DispatchRun[]) => {
+      setNeeds(openNeeds);
+      setRuns(active);
+      if (active.length > 0) {
+        const prioritized =
+          active.find((r) => r.status === "REROUTE_NEEDED") ?? active[0];
+        setSelectedRunId(prioritized.run_id);
+        setTargetNeedId(prioritized.suggested_reroute_need_id ?? "");
+        setSplitQty(
+          prioritized.surplus_quantity > 0 ? String(prioritized.surplus_quantity) : ""
+        );
+      }
+    },
+    []
+  );
+
   const load = useCallback(async () => {
     try {
-      const openNeeds = await fetchShelterNeeds({ status: "OPEN", limit: 50 });
-      setNeeds(openNeeds);
-
-      const token =
-        typeof window !== "undefined" ? localStorage.getItem("blanket-run-token") : null;
-      if (token) {
-        const myRuns = await fetchMyRuns();
-        const active = myRuns.filter(
-          (r) => r.status === "REROUTE_NEEDED" || r.status === "IN_TRANSIT"
-        );
-        setRuns(active);
-        if (active.length > 0) {
-          const prioritized =
-            active.find((r) => r.status === "REROUTE_NEEDED") ?? active[0];
-          setSelectedRunId(prioritized.run_id);
-          setTargetNeedId(prioritized.suggested_reroute_need_id ?? "");
-          setSplitQty(
-            prioritized.surplus_quantity > 0 ? String(prioritized.surplus_quantity) : ""
-          );
-        }
-      } else {
-        setRuns([]);
-      }
+      const { openNeeds, active } = await fetchMidRouteSnapshot();
+      applySnapshot(openNeeds, active);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load mid-route runs.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applySnapshot, fetchMidRouteSnapshot]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    fetchMidRouteSnapshot()
+      .then(({ openNeeds, active }) => {
+        if (!cancelled) applySnapshot(openNeeds, active);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load mid-route runs.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [applySnapshot, fetchMidRouteSnapshot]);
 
   const activeRun = runs.find((r) => r.run_id === selectedRunId) ?? runs[0];
   const activeRunId = activeRun?.run_id;

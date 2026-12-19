@@ -212,6 +212,9 @@ def test_s3_bucket_blocks_all_public_access_and_encrypts() -> None:
     assert pab["IgnorePublicAcls"] is True
     assert pab["RestrictPublicBuckets"] is True
     assert props["VersioningConfiguration"]["Status"] == "Enabled"
+    cors_rules = props["CorsConfiguration"]["CorsRules"]
+    assert len(cors_rules) == 1
+    assert "PUT" in cors_rules[0]["AllowedMethods"]
     sse = props["BucketEncryption"]["ServerSideEncryptionConfiguration"]
     assert sse[0]["ServerSideEncryptionByDefault"]["SSEAlgorithm"] == "AES256"
 

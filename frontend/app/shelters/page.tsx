@@ -41,27 +41,49 @@ export default function SheltersPage() {
   const [adjustQty, setAdjustQty] = useState<number>(10);
   const [adjustReason, setAdjustReason] = useState("");
 
+  const fetchShelterSnapshot = useCallback(async () => {
+    const needsRes = await fetchShelterNeeds({ status: "OPEN", limit: 50 });
+    const token =
+      typeof window !== "undefined" ? localStorage.getItem("blanket-run-token") : null;
+    if (!token) {
+      return {
+        needsRes,
+        myOrgs: [] as OrganizationSummary[],
+        orgId: "",
+        oNeeds: [] as ShelterNeed[],
+        oRuns: [] as DispatchRun[],
+      };
+    }
+    const myOrgs = await fetchMyOrganizations();
+    const orgId = selectedOrgId || myOrgs[0]?.organization_id || "";
+    if (!orgId) {
+      return {
+        needsRes,
+        myOrgs,
+        orgId: "",
+        oNeeds: [] as ShelterNeed[],
+        oRuns: [] as DispatchRun[],
+      };
+    }
+    const [oNeeds, oRuns] = await Promise.all([
+      fetchOrgNeeds(orgId),
+      fetchOrgIncomingRuns(orgId),
+    ]);
+    return { needsRes, myOrgs, orgId, oNeeds, oRuns };
+  }, [selectedOrgId]);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const needsRes = await fetchShelterNeeds({ status: "OPEN", limit: 50 });
-      setPublicNeeds(needsRes);
-
-      const token =
-        typeof window !== "undefined" ? localStorage.getItem("blanket-run-token") : null;
-      if (token) {
-        const myOrgs = await fetchMyOrganizations();
-        setOrgs(myOrgs);
-        const orgId = selectedOrgId || myOrgs[0]?.organization_id || "";
-        if (orgId) {
-          setSelectedOrgId(orgId);
-          const [oNeeds, oRuns] = await Promise.all([
-            fetchOrgNeeds(orgId),
-            fetchOrgIncomingRuns(orgId),
-          ]);
-          setOrgNeeds(oNeeds);
-          setIncomingRuns(oRuns);
+      const snap = await fetchShelterSnapshot();
+      setPublicNeeds(snap.needsRes);
+      if (snap.myOrgs.length > 0 || snap.orgId) {
+        setOrgs(snap.myOrgs);
+        if (snap.orgId) {
+          setSelectedOrgId(snap.orgId);
+          setOrgNeeds(snap.oNeeds);
+          setIncomingRuns(snap.oRuns);
         }
       }
     } catch (err) {
@@ -69,11 +91,36 @@ export default function SheltersPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedOrgId]);
+  }, [fetchShelterSnapshot]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    let cancelled = false;
+    fetchShelterSnapshot()
+      .then((snap) => {
+        if (cancelled) return;
+        setPublicNeeds(snap.needsRes);
+        if (snap.myOrgs.length > 0 || snap.orgId) {
+          setOrgs(snap.myOrgs);
+          if (snap.orgId) {
+            setSelectedOrgId(snap.orgId);
+            setOrgNeeds(snap.oNeeds);
+            setIncomingRuns(snap.oRuns);
+          }
+        }
+        setError("");
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load shelters.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchShelterSnapshot]);
 
   async function runWeatherSync(simulateColdWave: boolean) {
     setSyncingWeather(true);

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Bell,
@@ -71,6 +71,7 @@ export default function AppShell({
   onSearch?: (query: string) => void;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [hasToken, setHasToken] = useState(false);
   const [userName, setUserName] = useState("");
   const [userHandle, setUserHandle] = useState("");
@@ -84,24 +85,34 @@ export default function AppShell({
   const pollingErrorRef = useRef(false);
 
   useEffect(() => {
+    let cancelled = false;
     const token = localStorage.getItem("blanket-run-token");
-    setHasToken(Boolean(token));
-    if (!token) return;
-    apiFetch("/v1/users/me")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body) => {
-        const profile = body?.data as UserProfile | undefined;
-        if (profile?.full_name) {
-          setUserName(profile.full_name);
-        } else if (profile?.email) {
-          setUserName(profile.email.split("@")[0]);
-        }
-        setUserHandle(profile?.email?.split("@")[0] ?? "");
-        setUserCity(profile?.city ?? "");
-        setUserRole(profile?.platform_roles?.[0]?.replaceAll("_", " ").toLowerCase() ?? "");
-      })
-      .catch(() => {})
-      .finally(() => setProfileLoaded(true));
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setHasToken(Boolean(token));
+      if (!token) return;
+      apiFetch("/v1/users/me")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body) => {
+          if (cancelled) return;
+          const profile = body?.data as UserProfile | undefined;
+          if (profile?.full_name) {
+            setUserName(profile.full_name);
+          } else if (profile?.email) {
+            setUserName(profile.email.split("@")[0]);
+          }
+          setUserHandle(profile?.email?.split("@")[0] ?? "");
+          setUserCity(profile?.city ?? "");
+          setUserRole(profile?.platform_roles?.[0]?.replaceAll("_", " ").toLowerCase() ?? "");
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setProfileLoaded(true);
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [pathname]);
 
   useEffect(() => {
@@ -222,7 +233,7 @@ export default function AppShell({
     setUserHandle("");
     setUserCity("");
     setUserRole("");
-    location.href = "/login";
+    router.push("/login");
   }
 
   const firstName = userName.split(" ")[0];

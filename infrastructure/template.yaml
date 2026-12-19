@@ -379,6 +379,17 @@ Resources:
               SSEAlgorithm: AES256
       VersioningConfiguration:
         Status: Enabled
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods:
+              - GET
+              - PUT
+              - HEAD
+            AllowedOrigins: !Ref CorsAllowedOrigins
+            AllowedHeaders:
+              - Content-Type
+              - x-amz-server-side-encryption
+            MaxAge: 3000
 
   MediaAssetsBucketPolicy:
     Type: AWS::S3::BucketPolicy
