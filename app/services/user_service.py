@@ -69,6 +69,8 @@ class UserService:
             avatar_url=profile_record.get("avatar_url"),
             profile_image=profile_record.get("profile_image") or profile_record.get("avatar_url"),
             interests=list(profile_record.get("interests") or []),
+            contribution_role=profile_record.get("contribution_role"),
+            avatar_key=profile_record.get("avatar_key"),
             created_at=str(profile_record["created_at"]),
             updated_at=str(profile_record["updated_at"]),
         )
@@ -85,6 +87,8 @@ class UserService:
             avatar_url=profile_record.get("avatar_url"),
             profile_image=profile_record.get("profile_image") or profile_record.get("avatar_url"),
             interests=list(profile_record.get("interests") or []),
+            contribution_role=profile_record.get("contribution_role"),
+            avatar_key=profile_record.get("avatar_key"),
             created_at=str(profile_record["created_at"]),
         )
 
@@ -104,6 +108,8 @@ class UserService:
             if (
                 existing.get("full_name") == payload.full_name.strip()
                 and existing.get("username") == payload.username
+                and existing.get("contribution_role") == payload.contribution_role
+                and existing.get("avatar_key") == payload.avatar_key
             ):
                 return self._to_private_response(user_record, existing, current_user)
             raise ConflictError("A profile already exists for this user.")
@@ -119,6 +125,8 @@ class UserService:
                 country=payload.country,
                 avatar_url=image_reference,
                 interests=payload.interests,
+                contribution_role=payload.contribution_role,
+                avatar_key=payload.avatar_key,
             )
         except ConflictError:
             profile_record = self.users_repo.get_profile_by_user_id(current_user.user_id)
@@ -127,6 +135,8 @@ class UserService:
             if (
                 profile_record.get("full_name") == payload.full_name.strip()
                 and profile_record.get("username") == payload.username
+                and profile_record.get("contribution_role") == payload.contribution_role
+                and profile_record.get("avatar_key") == payload.avatar_key
             ):
                 return self._to_private_response(user_record, profile_record, current_user)
             raise

@@ -74,3 +74,17 @@ class DeliveryVerificationRequest(BaseModel):
     actual_received_quantity: int = Field(ge=0)
     inspection_notes: str | None = Field(default=None, max_length=1000)
     discrepancy_reason: str | None = Field(default=None, max_length=1000)
+
+
+class CreateOfferRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    donation_id: str
+    parcel_ids: list[str] = Field(min_length=1, max_length=25)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    radius_meters: int = Field(default=5000, ge=100, le=50000)
+
+
+class OfferLockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    offer_id: str

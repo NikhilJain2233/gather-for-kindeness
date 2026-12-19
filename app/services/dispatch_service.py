@@ -30,6 +30,8 @@ from app.schemas.dispatch import (
     DispatchClaimResponse,
     DispatchEventResponse,
     DispatchMatchResponse,
+    DispatchRoutePointResponse,
+    DispatchRouteResponse,
     DispatchRunResponse,
     PresignProofRequest,
     PresignProofResponse,
@@ -614,6 +616,49 @@ class DispatchService:
             if membership and membership.get("membership_status") == "ACTIVE":
                 return self.run_response(run)
         raise ForbiddenError("You do not have access to this dispatch run.")
+
+    def get_run_route(self, run_id: str, user_id: str) -> DispatchRouteResponse:
+        run = self.repo.get_run(run_id)
+        if run is None:
+            raise NotFoundError("Dispatch run not found.")
+        if str(run["volunteer_id"]) != user_id:
+            raise ForbiddenError("Only the assigned volunteer can view route locations.")
+
+        donation = self.donations.get_by_id(str(run["donation_id"]))
+        if donation is None:
+            raise NotFoundError("Pickup donation not found.")
+        destination = self.repo.get_shelter_need(str(run["shelter_need_id"]))
+        if destination is None:
+            raise NotFoundError("Delivery destination not found.")
+
+        def point(
+            item: dict[str, Any], label_key: str, city_key: str
+        ) -> DispatchRoutePointResponse:
+            return DispatchRoutePointResponse(
+                label=str(item.get(label_key) or "Location"),
+                city=str(item.get(city_key) or ""),
+                lat=_opt_float(item.get("lat")),
+                lng=_opt_float(item.get("lng")),
+            )
+
+        suggested_id = run.get("suggested_reroute_need_id")
+        suggested = (
+            self.repo.get_shelter_need(str(suggested_id)) if suggested_id else None
+        )
+        previous_id = run.get("rerouted_from_need_id")
+        previous = self.repo.get_shelter_need(str(previous_id)) if previous_id else None
+
+        return DispatchRouteResponse(
+            run_id=run_id,
+            pickup=point(donation, "title", "pickup_city"),
+            destination=point(destination, "shelter_name", "city"),
+            suggested_destination=(
+                point(suggested, "shelter_name", "city") if suggested else None
+            ),
+            previous_destination=(
+                point(previous, "shelter_name", "city") if previous else None
+            ),
+        )
 
     def cancel_run(
         self,

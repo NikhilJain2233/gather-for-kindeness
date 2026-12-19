@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import secrets
 import uuid
+import math
+from datetime import timedelta
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,11 +28,216 @@ def qr_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+_GEOHASH32 = "0123456789bcdefghjkmnpqrstuvwxyz"
+
+
+def geohash(latitude: float, longitude: float, precision: int = 5) -> str:
+    lat_interval = [-90.0, 90.0]
+    lon_interval = [-180.0, 180.0]
+    geohash_value = ""
+    bits = 0
+    bit = 0
+    ch = 0
+    is_even = True
+    while len(geohash_value) < precision:
+        if is_even:
+            mid = (lon_interval[0] + lon_interval[1]) / 2
+            if longitude > mid:
+                ch |= 1 << (4 - bit)
+                lon_interval[0] = mid
+            else:
+                lon_interval[1] = mid
+        else:
+            mid = (lat_interval[0] + lat_interval[1]) / 2
+            if latitude > mid:
+                ch |= 1 << (4 - bit)
+                lat_interval[0] = mid
+            else:
+                lat_interval[1] = mid
+        is_even = not is_even
+        if bit < 4:
+            bit += 1
+        else:
+            geohash_value += _GEOHASH32[ch]
+            bit = 0
+            ch = 0
+    return geohash_value
+
+
+def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    radius = 6371000
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+    a = math.sin(d_phi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
+    return radius * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
 class ParcelsRepository:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self.client, self.resource = get_dynamodb_clients(self.settings)
         self.table = self.resource.Table(self.settings.dynamodb_donations_table)
+
+    def create_offer(
+        self,
+        *,
+        donation_id: str,
+        donor_id: str,
+        parcel_ids: list[str],
+        latitude: float,
+        longitude: float,
+        radius_meters: int,
+    ) -> dict[str, Any]:
+        offer_id = str(uuid.uuid4())
+        now = utc_now()
+        offer = {
+            "PK": f"DONATION#{donation_id}",
+            "SK": f"OFFER#{offer_id}",
+            "GSI1PK": f"OFFER#{offer_id}",
+            "GSI1SK": "METADATA",
+            "GSI2PK": f"GEO#{geohash(latitude, longitude)}",
+            "GSI2SK": f"OFFER#{offer_id}",
+            "offer_id": offer_id,
+            "donation_id": donation_id,
+            "donor_id": donor_id,
+            "parcel_ids": parcel_ids,
+            "latitude": latitude,
+            "longitude": longitude,
+            "radius_meters": radius_meters,
+            "status": "OPEN",
+            "created_at": now,
+            "updated_at": now,
+        }
+        try:
+            self.table.put_item(Item=offer, ConditionExpression="attribute_not_exists(SK)")
+        except ClientError as exc:
+            raise ExternalServiceError("Failed to create nearby offer.") from exc
+        return offer
+
+    def nearby_offers(self, latitude: float, longitude: float, radius_meters: int) -> list[dict[str, Any]]:
+        prefix = geohash(latitude, longitude)
+        resp = self.table.query(
+            IndexName="GSI2",
+            KeyConditionExpression=Key("GSI2PK").eq(f"GEO#{prefix}")
+            & Key("GSI2SK").begins_with("OFFER#"),
+        )
+        items = []
+        for item in resp.get("Items", []):
+            distance = haversine_meters(
+                latitude, longitude, float(item["latitude"]), float(item["longitude"])
+            )
+            if distance <= min(radius_meters, int(item.get("radius_meters", radius_meters))):
+                items.append({**item, "distance_meters": round(distance)})
+        return items
+
+    def lock_offer(self, offer_id: str, user_id: str, lock_seconds: int = 180) -> dict[str, Any]:
+        offer = self._get_offer(offer_id)
+        if offer is None:
+            raise NotFoundError("Offer not found.")
+        now = datetime.now(UTC)
+        now_iso = now.isoformat()
+        locked_until = (now + timedelta(seconds=lock_seconds)).isoformat()
+        try:
+            resp = self.table.update_item(
+                Key={"PK": offer["PK"], "SK": offer["SK"]},
+                UpdateExpression=(
+                    "SET #status = :locked, locked_by_user_id = :user,"
+                    " locked_until = :until, updated_at = :now"
+                ),
+                ConditionExpression=(
+                    "#status = :open OR "
+                    "(#status = :locked AND (attribute_not_exists(locked_until) OR locked_until < :now))"
+                ),
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":open": "OPEN",
+                    ":locked": "LOCKED",
+                    ":user": user_id,
+                    ":until": locked_until,
+                    ":now": now_iso,
+                },
+                ReturnValues="ALL_NEW",
+            )
+            return resp["Attributes"]
+        except ClientError as exc:
+            if is_conditional_check_failed(exc):
+                raise ConflictError("Offer is currently locked by another volunteer.") from exc
+            raise ExternalServiceError("Failed to lock nearby offer.") from exc
+
+    def _get_offer(self, offer_id: str) -> dict[str, Any] | None:
+        resp = self.table.query(
+            IndexName="GSI1",
+            KeyConditionExpression=Key("GSI1PK").eq(f"OFFER#{offer_id}")
+            & Key("GSI1SK").eq("METADATA"),
+            Limit=1,
+        )
+        items = resp.get("Items", [])
+        return items[0] if items else None
+
+    def confirm_offer(self, offer_id: str, user_id: str) -> dict[str, Any]:
+        offer = self._get_offer(offer_id)
+        if offer is None:
+            raise NotFoundError("Offer not found.")
+        if offer.get("status") != "LOCKED" or offer.get("locked_by_user_id") != user_id:
+            raise ConflictError("Offer is not locked for this volunteer.")
+        if datetime.fromisoformat(str(offer["locked_until"])) <= datetime.now(UTC):
+            raise ConflictError("Offer lock has expired.")
+        now = utc_now()
+        claim_id = str(uuid.uuid4())
+        claim = {
+            "PK": f"DONATION#{offer['donation_id']}",
+            "SK": f"CLAIM#{claim_id}",
+            "claim_id": claim_id,
+            "volunteer_id": user_id,
+            "donor_id": offer["donor_id"],
+            "donation_id": offer["donation_id"],
+            "parcel_ids": offer["parcel_ids"],
+            "status": "ACTIVE",
+            "created_at": now,
+            "updated_at": now,
+        }
+        try:
+            self.client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Put": {
+                            "TableName": self.settings.dynamodb_donations_table,
+                            "Item": serialize_item(claim),
+                            "ConditionExpression": "attribute_not_exists(SK)",
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": self.settings.dynamodb_donations_table,
+                            "Key": serialize_item({"PK": offer["PK"], "SK": offer["SK"]}),
+                            "UpdateExpression": (
+                                "SET #status = :claimed, claimed_by_user_id = :user,"
+                                " claim_id = :claim, updated_at = :now"
+                            ),
+                            "ConditionExpression": (
+                                "#status = :locked AND locked_by_user_id = :user "
+                                "AND locked_until > :now"
+                            ),
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": serialize_item(
+                                {
+                                    ":claimed": "CLAIMED",
+                                    ":locked": "LOCKED",
+                                    ":user": user_id,
+                                    ":claim": claim["claim_id"],
+                                    ":now": now,
+                                }
+                            ),
+                        }
+                    },
+                ]
+            )
+        except ClientError as exc:
+            if is_conditional_check_failed(exc):
+                raise ConflictError("Offer changed while it was being confirmed.") from exc
+            raise ExternalServiceError("Failed to confirm nearby offer.") from exc
+        return claim
 
     def create_parcel(
         self, donation: dict[str, Any], item_type: str, committed_quantity: int, size: str | None

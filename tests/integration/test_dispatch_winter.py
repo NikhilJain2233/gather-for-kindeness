@@ -300,6 +300,19 @@ def test_midroute_reroute_split_s3_presign_and_delivery(
     pickup_otp = claim_data["pickup_otp"]
     delivery_pin = claim_data["delivery_pin"]
 
+    route = client.get(
+        f"/api/v1/dispatch/runs/{run_id}/route", headers=actors["vol_headers"]
+    )
+    assert route.status_code == 200
+    route_data = route.json()["data"]
+    assert route_data["pickup"]["lat"] == 28.6315
+    assert route_data["destination"]["lat"] == 28.641
+
+    route_denied = client.get(
+        f"/api/v1/dispatch/runs/{run_id}/route", headers=actors["hub_headers"]
+    )
+    assert route_denied.status_code == 403
+
     # Bad OTP rejected 403, valid OTP moves to IN_TRANSIT
     bad_pickup = client.post(
         f"/api/v1/dispatch/runs/{run_id}/verify-pickup",
@@ -329,6 +342,15 @@ def test_midroute_reroute_split_s3_presign_and_delivery(
     assert adj_data["flagged_runs"][0]["status"] == "REROUTE_NEEDED"
     assert adj_data["flagged_runs"][0]["suggested_reroute_need_id"] == need_b["need_id"]
 
+    flagged_route = client.get(
+        f"/api/v1/dispatch/runs/{run_id}/route", headers=actors["vol_headers"]
+    )
+    assert flagged_route.status_code == 200
+    assert (
+        flagged_route.json()["data"]["suggested_destination"]["lat"]
+        == 28.667
+    )
+
     # Split reroute 6 items to City Rescue Shelter (need_b) while 4 stay for Hope Shelter
     reroute = client.post(
         f"/api/v1/dispatch/runs/{run_id}/reroute",
@@ -345,6 +367,15 @@ def test_midroute_reroute_split_s3_presign_and_delivery(
     assert rr_data["target_shelter_need"]["remaining_unclaimed_need"] == 14
 
     split_run_id = rr_data["split_run"]["run_id"]
+
+    rerouted_route = client.get(
+        f"/api/v1/dispatch/runs/{split_run_id}/route",
+        headers=actors["vol_headers"],
+    )
+    assert rerouted_route.status_code == 200
+    route_points = rerouted_route.json()["data"]
+    assert route_points["destination"]["lat"] == 28.667
+    assert route_points["previous_destination"]["lat"] == 28.641
 
     # Generate S3 presigned URL for split_run delivery photo proof
     presign = client.post(

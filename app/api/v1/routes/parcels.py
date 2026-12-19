@@ -17,6 +17,7 @@ from app.schemas.parcels import (
     AssignClaimRequest,
     CreateParcelRequest,
     CreateParcelResponse,
+    CreateOfferRequest,
     DeliveryVerificationRequest,
     ParcelResponse,
     PickupVerificationRequest,
@@ -45,6 +46,61 @@ def parcel_response(item: dict) -> ParcelResponse:
         collected_at=item.get("collected_at"),
         delivered_at=item.get("delivered_at"),
     )
+
+
+@router.post("/offers")
+async def create_offer(
+    payload: CreateOfferRequest,
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    repo: Annotated[ParcelsRepository, Depends(parcels_repo)],
+) -> APIResponse[dict]:
+    donation = DonationsRepository().get_by_id(payload.donation_id)
+    if donation is None:
+        raise NotFoundError("Donation not found.")
+    if donation.get("donor_id", donation.get("created_by")) != user.user_id:
+        raise ForbiddenError("Only the donor can create a pickup offer.")
+    offer = repo.create_offer(
+        donation_id=payload.donation_id,
+        donor_id=user.user_id,
+        parcel_ids=payload.parcel_ids,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        radius_meters=payload.radius_meters,
+    )
+    return APIResponse(success=True, data=offer)
+
+
+@router.get("/offers/nearby")
+async def nearby_offers(
+    latitude: float,
+    longitude: float,
+    radius_meters: int = 5000,
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)] = None,
+    repo: Annotated[ParcelsRepository, Depends(parcels_repo)] = None,
+) -> APIResponse[list[dict]]:
+    _ = user
+    return APIResponse(
+        success=True,
+        data=repo.nearby_offers(latitude, longitude, radius_meters),
+    )
+
+
+@router.post("/offers/{offer_id}/open")
+async def open_offer(
+    offer_id: str,
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    repo: Annotated[ParcelsRepository, Depends(parcels_repo)],
+) -> APIResponse[dict]:
+    return APIResponse(success=True, data=repo.lock_offer(offer_id, user.user_id))
+
+
+@router.post("/offers/{offer_id}/confirm")
+async def confirm_offer(
+    offer_id: str,
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    repo: Annotated[ParcelsRepository, Depends(parcels_repo)],
+) -> APIResponse[dict]:
+    return APIResponse(success=True, data=repo.confirm_offer(offer_id, user.user_id))
 
 
 @router.post("/donations/{donation_id}", response_model=APIResponse[CreateParcelResponse])

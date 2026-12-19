@@ -128,6 +128,21 @@ class DispatchRunResponse(BaseModel):
     delivered_at: str | None = None
 
 
+class DispatchRoutePointResponse(BaseModel):
+    label: str
+    city: str
+    lat: float | None = None
+    lng: float | None = None
+
+
+class DispatchRouteResponse(BaseModel):
+    run_id: str
+    pickup: DispatchRoutePointResponse
+    destination: DispatchRoutePointResponse
+    suggested_destination: DispatchRoutePointResponse | None = None
+    previous_destination: DispatchRoutePointResponse | None = None
+
+
 class RunCancelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

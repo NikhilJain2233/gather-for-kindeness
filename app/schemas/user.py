@@ -1,6 +1,7 @@
 """User and UserProfile schemas with strict public/private field separation."""
 
 import re
+from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -22,6 +23,9 @@ RESERVED_USERNAMES = frozenset(
         "moderator",
     }
 )
+
+ContributionRole = Literal["VOLUNTEER_RUNNER", "DONATION_SORTER", "SHELTER_SUPPORT"]
+AvatarKey = Literal["runner-fox", "warm-owl", "night-ranger", "winter-bear"]
 
 
 def validate_username_value(value: str) -> str:
@@ -91,6 +95,8 @@ class UserProfileCreateRequest(BaseModel):
     avatar_url: str | None = Field(default=None, max_length=512)
     profile_image: str | None = Field(default=None, max_length=512)
     interests: list[str] = Field(default_factory=list, max_length=20)
+    contribution_role: ContributionRole | None = None
+    avatar_key: AvatarKey | None = None
 
     @field_validator("full_name", "bio", "city", "state", "country", mode="before")
     @classmethod
@@ -130,6 +136,8 @@ class UserProfileUpdateRequest(BaseModel):
     avatar_url: str | None = Field(default=None, max_length=512)
     profile_image: str | None = Field(default=None, max_length=512)
     interests: list[str] | None = Field(default=None, max_length=20)
+    contribution_role: ContributionRole | None = None
+    avatar_key: AvatarKey | None = None
 
     @field_validator("full_name", "bio", "city", "state", "country", mode="before")
     @classmethod
@@ -176,6 +184,8 @@ class PrivateUserProfileResponse(BaseModel):
     avatar_url: str | None = None
     profile_image: str | None = None
     interests: list[str] = Field(default_factory=list)
+    contribution_role: ContributionRole | None = None
+    avatar_key: AvatarKey | None = None
     created_at: str
     updated_at: str
 
@@ -195,5 +205,7 @@ class PublicUserProfileResponse(BaseModel):
     avatar_url: str | None = None
     profile_image: str | None = None
     interests: list[str] = Field(default_factory=list)
+    contribution_role: ContributionRole | None = None
+    avatar_key: AvatarKey | None = None
     created_at: str
 

@@ -11,6 +11,7 @@ from app.core.rbac import (
     require_authenticated_user,
 )
 from app.schemas.common import APIResponse
+from app.schemas.location import LocationUpdateRequest
 from app.schemas.organization import OrganizationMemberResponse
 from app.schemas.user import (
     PrivateUserProfileResponse,
@@ -30,6 +31,27 @@ def get_user_service() -> UserService:
 
 def get_organization_service() -> OrganizationService:
     return OrganizationService()
+
+
+@router.put("/me/location")
+async def update_my_location(
+    payload: LocationUpdateRequest,
+    current_user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+) -> APIResponse[dict]:
+    from app.repositories.users import UsersRepository
+
+    repo = UsersRepository()
+    profile = repo.get_profile_by_user_id(current_user.user_id)
+    if profile is None:
+        from app.core.exceptions import NotFoundError
+
+        raise NotFoundError("User profile not found.")
+    repo.update_profile(
+        user_id=current_user.user_id,
+        current_profile=profile,
+        updates={"location": {"latitude": payload.latitude, "longitude": payload.longitude}},
+    )
+    return APIResponse(success=True, data={"latitude": payload.latitude, "longitude": payload.longitude})
 
 
 @router.post(

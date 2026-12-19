@@ -1,0 +1,348 @@
+import { apiFetch } from "./api";
+
+export type WinterItemCategory =
+  | "HEAVY_BLANKETS"
+  | "THERMAL_JACKETS"
+  | "KIDS_WOOLENS"
+  | "SHAWLS_GLOVES"
+  | "CLOTHING";
+
+export type VehicleType = "SCOOTER" | "AUTO" | "HATCHBACK" | "VAN";
+
+export const VEHICLE_CAPACITY_MAP: Record<VehicleType, number> = {
+  SCOOTER: 5,
+  AUTO: 12,
+  HATCHBACK: 20,
+  VAN: 40,
+};
+
+export type ColdWaveSeverity = "CRITICAL" | "HIGH" | "NORMAL";
+
+export type DispatchRunStatus =
+  | "CLAIMED"
+  | "IN_TRANSIT"
+  | "REROUTE_NEEDED"
+  | "DELIVERED"
+  | "CANCELLED";
+
+export interface ShelterNeed {
+  need_id: string;
+  organization_id: string;
+  shelter_name: string;
+  city: string;
+  state: string | null;
+  item_category: string;
+  needed_quantity: number;
+  in_transit_quantity: number;
+  fulfilled_quantity: number;
+  remaining_unclaimed_need: number;
+  min_temp_c: number;
+  severity: ColdWaveSeverity | string;
+  lat: number | null;
+  lng: number | null;
+  contact_hint: string | null;
+  version: number;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DispatchRun {
+  run_id: string;
+  donation_id: string;
+  donation_org_id: string;
+  shelter_need_id: string;
+  shelter_org_id: string;
+  shelter_name: string;
+  volunteer_id: string;
+  vehicle_type: VehicleType | string;
+  claimed_quantity: number;
+  collected_quantity: number | null;
+  delivered_quantity: number | null;
+  surplus_quantity: number;
+  suggested_reroute_need_id: string | null;
+  rerouted_from_need_id: string | null;
+  status: DispatchRunStatus | string;
+  proof_object_keys: string[];
+  discrepancy_reason: string | null;
+  cancel_reason: string | null;
+  distance_km: number | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  delivered_at: string | null;
+}
+
+export interface DispatchRoutePoint {
+  label: string;
+  city: string;
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface DispatchRoute {
+  run_id: string;
+  pickup: DispatchRoutePoint;
+  destination: DispatchRoutePoint;
+  suggested_destination: DispatchRoutePoint | null;
+  previous_destination: DispatchRoutePoint | null;
+}
+
+export interface DispatchClaimResponse {
+  run: DispatchRun;
+  pickup_otp: string;
+  delivery_pin: string;
+}
+
+export interface ShelterNeedAdjustmentResponse {
+  need: ShelterNeed;
+  surplus_detected: number;
+  flagged_runs: DispatchRun[];
+}
+
+export interface RunRerouteResponse {
+  primary_run: DispatchRun;
+  split_run: DispatchRun | null;
+  rerouted_quantity: number;
+  target_shelter_need: ShelterNeed;
+}
+
+export interface DispatchMatch {
+  donation_id: string;
+  donation_title: string;
+  available_quantity: number;
+  donation_version: number;
+  shelter_need_id: string;
+  shelter_name: string;
+  remaining_unclaimed_need: number;
+  need_version: number;
+  city: string;
+  distance_km: number | null;
+  recommended_quantity: number;
+  cold_wave_severity: ColdWaveSeverity | string;
+  min_temp_c: number;
+  match_score: number;
+  reason_tags: string[];
+}
+
+export interface WeatherSyncResponse {
+  updated_count: number;
+  critical_need_ids: string[];
+  source: string;
+  needs: ShelterNeed[];
+}
+
+export interface PresignProofResponse {
+  upload_url: string;
+  object_key: string;
+  bucket: string;
+  expires_in_seconds: number;
+  required_headers: Record<string, string>;
+}
+
+export interface DispatchEvent {
+  event_id: string;
+  run_id: string;
+  event_type: string;
+  actor_id: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface OrganizationSummary {
+  organization_id: string;
+  name: string;
+  city?: string | null;
+  organization_type?: string;
+}
+
+interface ApiEnvelope<T> {
+  success: boolean;
+  data: T;
+  error?: { code?: string; message?: string } | null;
+}
+
+export async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(path, init);
+  let body: ApiEnvelope<T> | null = null;
+  try {
+    body = (await response.json()) as ApiEnvelope<T>;
+  } catch {
+    body = null;
+  }
+  if (!response.ok || !body?.success) {
+    const message =
+      body?.error?.message ?? `Request failed (${response.status} ${response.statusText})`;
+    throw new Error(message);
+  }
+  return body.data;
+}
+
+export function fetchDispatchMatches(params?: {
+  city?: string;
+  vehicleType?: VehicleType;
+  limit?: number;
+}) {
+  const q = new URLSearchParams();
+  if (params?.city) q.set("city", params.city);
+  if (params?.vehicleType) q.set("vehicle_type", params.vehicleType);
+  if (params?.limit) q.set("limit", String(params.limit));
+  const qs = q.toString();
+  return apiJson<DispatchMatch[]>(`/v1/dispatch/matches${qs ? `?${qs}` : ""}`);
+}
+
+export function fetchShelterNeeds(params?: {
+  status?: string;
+  city?: string;
+  limit?: number;
+}) {
+  const q = new URLSearchParams();
+  if (params?.status) q.set("status", params.status);
+  if (params?.city) q.set("city", params.city);
+  if (params?.limit) q.set("limit", String(params.limit));
+  const qs = q.toString();
+  return apiJson<ShelterNeed[]>(`/v1/dispatch/needs${qs ? `?${qs}` : ""}`);
+}
+
+export function fetchMyRuns() {
+  return apiJson<DispatchRun[]>("/v1/dispatch/runs/me");
+}
+
+export function fetchDispatchRoute(runId: string) {
+  return apiJson<DispatchRoute>(
+    `/v1/dispatch/runs/${encodeURIComponent(runId)}/route`
+  );
+}
+
+export function fetchDispatchEvents(limit = 25) {
+  return apiJson<DispatchEvent[]>(`/v1/dispatch/events?limit=${limit}`);
+}
+
+export function fetchMyOrganizations() {
+  return apiJson<OrganizationSummary[]>("/v1/organizations?limit=50");
+}
+
+export function fetchOrgNeeds(organizationId: string) {
+  return apiJson<ShelterNeed[]>(
+    `/v1/dispatch/organizations/${encodeURIComponent(organizationId)}/needs`
+  );
+}
+
+export function fetchOrgIncomingRuns(organizationId: string) {
+  return apiJson<DispatchRun[]>(
+    `/v1/dispatch/organizations/${encodeURIComponent(organizationId)}/incoming-runs`
+  );
+}
+
+export function createShelterNeed(
+  organizationId: string,
+  payload: {
+    title: string;
+    item_category: WinterItemCategory;
+    needed_quantity: number;
+    min_temp_c: number;
+    lat?: number;
+    lng?: number;
+    contact_hint?: string;
+  }
+) {
+  return apiJson<ShelterNeed>(
+    `/v1/dispatch/organizations/${encodeURIComponent(organizationId)}/needs`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+}
+
+export function adjustShelterNeed(
+  organizationId: string,
+  needId: string,
+  payload: {
+    needed_quantity: number;
+    expected_version?: number;
+    min_temp_c?: number;
+    reason?: string;
+  }
+) {
+  return apiJson<ShelterNeedAdjustmentResponse>(
+    `/v1/dispatch/organizations/${encodeURIComponent(organizationId)}/needs/${encodeURIComponent(needId)}`,
+    { method: "PATCH", body: JSON.stringify(payload) }
+  );
+}
+
+export function claimPoolRun(payload: {
+  donation_id: string;
+  shelter_need_id: string;
+  quantity: number;
+  vehicle_type: VehicleType;
+  expected_donation_version?: number;
+  expected_need_version?: number;
+}) {
+  return apiJson<DispatchClaimResponse>("/v1/dispatch/claims", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function verifyRunPickup(
+  runId: string,
+  payload: { otp: string; actual_quantity?: number; discrepancy_reason?: string }
+) {
+  return apiJson<DispatchRun>(
+    `/v1/dispatch/runs/${encodeURIComponent(runId)}/verify-pickup`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+}
+
+export function rerouteRun(
+  runId: string,
+  payload: { target_shelter_need_id?: string; split_quantity?: number }
+) {
+  return apiJson<RunRerouteResponse>(
+    `/v1/dispatch/runs/${encodeURIComponent(runId)}/reroute`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+}
+
+export function verifyRunDelivery(
+  runId: string,
+  payload: {
+    pin: string;
+    actual_received_quantity: number;
+    proof_object_keys?: string[];
+    inspection_notes?: string;
+    discrepancy_reason?: string;
+  }
+) {
+  return apiJson<DispatchRun>(
+    `/v1/dispatch/runs/${encodeURIComponent(runId)}/verify-delivery`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+}
+
+export function cancelRun(runId: string, reason: string) {
+  return apiJson<DispatchRun>(
+    `/v1/dispatch/runs/${encodeURIComponent(runId)}/cancel`,
+    { method: "POST", body: JSON.stringify({ reason }) }
+  );
+}
+
+export function presignProofUpload(payload: {
+  run_id: string;
+  content_type: "image/jpeg" | "image/png" | "image/webp";
+  filename: string;
+}) {
+  return apiJson<PresignProofResponse>("/v1/dispatch/proofs/presign", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function syncWeatherPriority(payload: {
+  simulate_cold_wave?: boolean;
+  simulated_temp_c?: number;
+  city?: string;
+}) {
+  return apiJson<WeatherSyncResponse>("/v1/dispatch/weather/sync", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}

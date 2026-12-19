@@ -18,6 +18,7 @@ from app.schemas.dispatch import (
     DispatchClaimResponse,
     DispatchEventResponse,
     DispatchMatchResponse,
+    DispatchRouteResponse,
     DispatchRunResponse,
     PresignProofRequest,
     PresignProofResponse,
@@ -204,6 +205,20 @@ async def list_my_runs(
     service: Annotated[DispatchService, Depends(get_dispatch_service)],
 ) -> APIResponse[list[DispatchRunResponse]]:
     data = service.list_my_runs(user.user_id)
+    return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
+
+
+@router.get(
+    "/runs/{run_id}/route",
+    response_model=APIResponse[DispatchRouteResponse],
+    summary="Fetch pickup and destination points for the assigned volunteer",
+)
+async def get_dispatch_route(
+    run_id: Annotated[str, Path(min_length=1)],
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    service: Annotated[DispatchService, Depends(get_dispatch_service)],
+) -> APIResponse[DispatchRouteResponse]:
+    data = service.get_run_route(run_id, user.user_id)
     return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
 
 

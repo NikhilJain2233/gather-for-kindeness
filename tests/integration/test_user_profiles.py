@@ -31,6 +31,8 @@ def test_user_profile_lifecycle_and_public_private_separation(
             "country": "USA",
             "avatar_url": "https://cdn.blanketrun.org/avatars/alice.png",
             "interests": ["blankets", "logistics", "Blankets"],
+            "contribution_role": "VOLUNTEER_RUNNER",
+            "avatar_key": "runner-fox",
         },
     )
     assert create_resp.status_code == 201
@@ -39,6 +41,8 @@ def test_user_profile_lifecycle_and_public_private_separation(
     assert profile["username"] == "alice_kind"
     assert profile["platform_roles"] == ["VOLUNTEER"]
     assert profile["interests"] == ["blankets", "logistics"]
+    assert profile["contribution_role"] == "VOLUNTEER_RUNNER"
+    assert profile["avatar_key"] == "runner-fox"
     alice_user_id = profile["user_id"]
 
     # 2. Duplicate profile creation prevented (409)
@@ -68,11 +72,18 @@ def test_user_profile_lifecycle_and_public_private_separation(
     patch_resp = client.patch(
         "/api/v1/users/me",
         headers=headers_alice,
-        json={"username": "alice_v2", "city": "Minneapolis"},
+        json={
+            "username": "alice_v2",
+            "city": "Minneapolis",
+            "contribution_role": "SHELTER_SUPPORT",
+            "avatar_key": "winter-bear",
+        },
     )
     assert patch_resp.status_code == 200
     assert patch_resp.json()["data"]["username"] == "alice_v2"
     assert patch_resp.json()["data"]["city"] == "Minneapolis"
+    assert patch_resp.json()["data"]["contribution_role"] == "SHELTER_SUPPORT"
+    assert patch_resp.json()["data"]["avatar_key"] == "winter-bear"
 
     # Old username lock was released cleanly, so Bob can now claim alice_kind
     bob_create = client.post(

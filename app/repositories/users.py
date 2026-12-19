@@ -282,6 +282,8 @@ class UsersRepository:
         country: str | None = None,
         avatar_url: str | None = None,
         interests: list[str] | None = None,
+        contribution_role: str | None = None,
+        avatar_key: str | None = None,
     ) -> dict[str, Any]:
         """Atomically create UserProfile and reserve unique username lock."""
         now = _utc_now_iso()
@@ -303,6 +305,8 @@ class UsersRepository:
             "country": country,
             "avatar_url": avatar_url,
             "interests": interests or [],
+            "contribution_role": contribution_role,
+            "avatar_key": avatar_key,
             "created_at": now,
             "updated_at": now,
         }
