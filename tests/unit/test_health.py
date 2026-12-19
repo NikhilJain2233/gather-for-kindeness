@@ -67,3 +67,20 @@ def test_unexpected_exception_does_not_leak_traceback(aws_env: Settings) -> None
     assert "sensitive internal" not in resp.text
     assert "Traceback" not in resp.text
 
+
+@pytest.mark.unit
+def test_comma_separated_env_list_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000,https://demo.amplify.app")
+    monkeypatch.setenv("AVATAR_ALLOWED_HOSTS", "cdn.blanketrun.org,s3.amazonaws.com")
+    monkeypatch.setenv("COGNITO_ALLOWED_TOKEN_USES", '["access"]')
+    settings = Settings()
+    assert settings.cors_origins == [
+        "http://localhost:3000",
+        "https://demo.amplify.app",
+    ]
+    assert settings.avatar_allowed_hosts == [
+        "cdn.blanketrun.org",
+        "s3.amazonaws.com",
+    ]
+    assert settings.cognito_allowed_token_uses == ["access"]
+

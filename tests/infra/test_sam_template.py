@@ -159,6 +159,9 @@ def test_api_gateway_jwt_authorizer_access_logs_and_cors() -> None:
     assert "*" not in str(tpl["Parameters"]["CorsAllowedOrigins"]["Default"])
 
     events = tpl["Resources"]["ApiFunction"]["Properties"]["Events"]
+    assert len(events) <= 45, (
+        "Keep HttpApi events grouped under 45 routes so Lambda's 20KB policy limit is respected"
+    )
     protected_event_names = [
         "AuthLogout",
         "AuthRevoke",
@@ -166,20 +169,30 @@ def test_api_gateway_jwt_authorizer_access_logs_and_cors() -> None:
         "GetMyProfile",
         "UpdateMyProfile",
         "UpdateMyLocation",
-        "ListMyOrganizations",
+        "MyUserGetRoutes",
         "CreateOrganization",
         "UpdateOrganization",
-        "AddOrganizationMember",
-        "ListOrganizationMembers",
-        "CreateParcelOffer",
-        "ListNearbyOffers",
-        "OpenParcelOffer",
-        "ConfirmParcelOffer",
-        "GetDispatchRoute",
+        "OrganizationPostSubRoutes",
+        "OrganizationGetSubRoutes",
+        "UpdateOrganizationMember",
+        "DeleteOrganizationMember",
+        "UpdateDonation",
+        "CancelDonation",
+        "UpdateMission",
+        "MissionPostSubRoutes",
+        "MissionGetSubRoutes",
+        "LeaveMission",
+        "ParcelPostRoutes",
+        "ParcelGetRoutes",
+        "DispatchProtectedPostRoutes",
+        "AdjustShelterNeed",
+        "DispatchRunGetRoutes",
+        "ListOrgIncomingRuns",
     ]
     for event_name in protected_event_names:
         props = events[event_name]["Properties"]
         assert props["Auth"]["Authorizer"] == "CognitoJwtAuthorizer"
+        assert props["Method"] != "ANY"
 
 
 @pytest.mark.infra
