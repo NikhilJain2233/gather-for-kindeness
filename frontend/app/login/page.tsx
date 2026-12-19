@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowRight, Eye, EyeOff, HeartHandshake, PackageCheck, Sparkles } from "lucide-react";
 import { apiFetch } from "../../lib/api";
+import GoogleSignInButton from "../components/GoogleSignInButton";
 
 export default function Login() {
   const router = useRouter();
@@ -78,15 +79,25 @@ export default function Login() {
           <form className="auth-card p-6 sm:p-8" onSubmit={submit}>
             <h2 className="text-2xl font-bold">Sign in</h2>
             <p className="mt-1 text-sm text-[var(--muted)]">
-              Sign in to continue your active missions and earn XP.
+              Sign in to coordinate pickups, shelters, and active deliveries.
             </p>
 
-            <label className="mt-6 block text-xs font-bold text-[var(--muted)]">
+            <div className="mt-6">
+              <GoogleSignInButton label="Continue with Google" onError={setError} />
+            </div>
+
+            <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+              <span className="h-px flex-1 bg-[var(--line)]" />
+              <span>or with email</span>
+              <span className="h-px flex-1 bg-[var(--line)]" />
+            </div>
+
+            <label className="block text-xs font-bold text-[var(--muted)]">
               Email
               <input
                 name="email"
                 type="email"
-                placeholder="alex.rivera@blanketrun.org"
+                placeholder="you@example.com"
                 autoComplete="email"
                 className="auth-input mt-1.5 px-3.5 py-3 text-sm font-normal"
                 required

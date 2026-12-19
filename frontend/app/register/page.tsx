@@ -17,6 +17,7 @@ import {
   Truck,
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
+import GoogleSignInButton from "../components/GoogleSignInButton";
 
 type ContributionRole = "VOLUNTEER_RUNNER" | "DONATION_SORTER" | "SHELTER_SUPPORT";
 
@@ -329,7 +330,7 @@ export default function RegisterPage() {
                 Get started in 30 seconds
               </h1>
               <p className="mt-1.5 text-sm text-[var(--muted)]">
-                Pick how you want to help and create your account. We will take you straight there after verification.
+                Pick how you want to help and continue with Google or email.
               </p>
 
               {/* Functional Intent Selector */}
@@ -378,8 +379,23 @@ export default function RegisterPage() {
                 </div>
               </fieldset>
 
+              {/* Instant Google SSO */}
+              <div className="mt-6">
+                <GoogleSignInButton
+                  intent={role}
+                  label="Continue with Google"
+                  onError={setError}
+                />
+              </div>
+
+              <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                <span className="h-px flex-1 bg-[var(--line)]" />
+                <span>or create with email</span>
+                <span className="h-px flex-1 bg-[var(--line)]" />
+              </div>
+
               {/* Compact 4-field Form */}
-              <div className="mt-6 grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-xs font-bold text-[var(--muted)]">
                   Full name
                   <input
