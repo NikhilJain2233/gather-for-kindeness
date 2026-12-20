@@ -44,9 +44,9 @@ export default function DispatchRouteMap({
         if (cancelled || !containerRef.current) return;
 
         const map = L.map(containerRef.current, { scrollWheelZoom: false });
-        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
           attribution:
-            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
           maxZoom: 19,
         }).addTo(map);
         map.setView([20, 0], 2);
@@ -127,12 +127,12 @@ export default function DispatchRouteMap({
         aria-label="OpenStreetMap showing delivery pickup and destination points"
       />
       {mapUnavailable && (
-        <div className="absolute inset-0 grid place-items-center bg-slate-100 p-6 text-center text-sm text-slate-600">
+        <div className="absolute inset-0 grid place-items-center bg-[var(--surface)] p-6 text-center text-sm text-[var(--muted)]">
           The map couldn’t be loaded. Check your internet connection and try again.
         </div>
       )}
       {route && !hasCoordinates && (
-        <div className="pointer-events-none absolute inset-x-4 top-4 rounded-xl bg-white/95 p-3 text-center text-xs font-semibold text-slate-600 shadow">
+        <div className="dispatch-map-note pointer-events-none absolute inset-x-4 top-4 rounded-xl p-3 text-center text-xs font-semibold shadow">
           Coordinates aren’t available for this pickup or destination yet.
         </div>
       )}

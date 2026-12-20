@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import type { LucideIcon } from "lucide-react";
 import {
+  ArrowRight,
   Bell,
   Compass,
   Flame,
@@ -13,9 +15,7 @@ import {
   MapPin,
   Menu,
   QrCode,
-  Route,
   Search,
-  Settings,
   ShieldCheck,
   Truck,
   User,
@@ -35,6 +35,7 @@ interface DispatchNotice {
   kind: "route" | "error";
   title: string;
   message: string;
+  runId?: string;
 }
 
 interface RunSnapshot {
@@ -44,63 +45,96 @@ interface RunSnapshot {
   suggested_reroute_need_id: string | null;
 }
 
-const mainLinks = [
+interface NavigationItem {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  badge?: string;
+}
+
+const mainLinks: NavigationItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: Home },
   { href: "/dispatch", label: "Missions & Dispatch", icon: Truck, badge: "Live" },
   { href: "/explore", label: "Explore Map", icon: MapPin },
   { href: "/shelters", label: "Shelters & Triage", icon: Compass },
-  { href: "/mid-route", label: "Mid-Route Reroute", icon: Route },
   { href: "/donor", label: "Donations", icon: HeartHandshake },
   { href: "/scan", label: "Scan QR", icon: QrCode },
 ];
 
-const personalLinks = [
+const personalLinks: NavigationItem[] = [
   { href: "/volunteer", label: "Nearby Pickups", icon: Flame },
-  { href: "/mission-complete", label: "Achievements", icon: ShieldCheck },
+  { href: "/mission-complete", label: "Completed Runs", icon: ShieldCheck },
 ];
+
+function Brand() {
+  return (
+    <span className="app-brand">
+      <span className="app-brand-mark" aria-hidden="true">
+        <HeartHandshake className="h-5 w-5" />
+      </span>
+      <span>
+        <span className="app-brand-name block">Blanket Run</span>
+        <span className="app-brand-caption block">Winter Relief Dispatch</span>
+      </span>
+    </span>
+  );
+}
 
 export default function AppShell({
   children,
-  theme = "dark",
-  layout = "standard",
   onSearch,
 }: {
   children: React.ReactNode;
-  theme?: "light" | "dark";
-  layout?: "standard" | "dashboard";
   onSearch?: (query: string) => void;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [hasToken, setHasToken] = useState(false);
   const [userName, setUserName] = useState("");
-  const [userHandle, setUserHandle] = useState("");
   const [userCity, setUserCity] = useState("");
   const [userRole, setUserRole] = useState("");
   const [profileLoaded, setProfileLoaded] = useState(false);
+  const [profileUnavailable, setProfileUnavailable] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [trackingActive, setTrackingActive] = useState(false);
   const [dispatchNotice, setDispatchNotice] = useState<DispatchNotice | null>(null);
+  const [timeGreeting, setTimeGreeting] = useState("Welcome");
   const previousRunsRef = useRef<Map<string, RunSnapshot> | null>(null);
   const pollingErrorRef = useRef(false);
 
   useEffect(() => {
+    const hour = new Date().getHours();
+    // The greeting is derived from the browser's local time after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTimeGreeting(hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening");
+  }, []);
+
+  useEffect(() => {
     const token = localStorage.getItem("blanket-run-token");
+    // Hydrate client-only authentication state before requesting the profile.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setHasToken(Boolean(token));
+    setProfileLoaded(!token);
+    setProfileUnavailable(false);
     if (!token) return;
+
     apiFetch("/v1/users/me")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body) => {
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`Profile request failed (${response.status}).`);
+        }
+        const body = await response.json();
         const profile = body?.data as UserProfile | undefined;
         if (profile?.full_name) {
           setUserName(profile.full_name);
         } else if (profile?.email) {
           setUserName(profile.email.split("@")[0]);
         }
-        setUserHandle(profile?.email?.split("@")[0] ?? "");
         setUserCity(profile?.city ?? "");
         setUserRole(profile?.platform_roles?.[0]?.replaceAll("_", " ").toLowerCase() ?? "");
       })
-      .catch(() => {})
+      .catch(() => setProfileUnavailable(true))
       .finally(() => setProfileLoaded(true));
   }, [pathname]);
 
@@ -118,6 +152,9 @@ export default function AppShell({
       try {
         const runs = await fetchMyRuns();
         if (cancelled) return;
+        setTrackingActive(
+          runs.some((run) => run.status === "IN_TRANSIT" || run.status === "REROUTE_NEEDED")
+        );
 
         const previousRuns = previousRunsRef.current;
         if (previousRuns) {
@@ -125,21 +162,26 @@ export default function AppShell({
           for (const run of runs) {
             const previous = previousRuns.get(run.run_id);
             if (!previous) {
-              if (run.rerouted_from_need_id) {
+              if (run.status === "REROUTE_NEEDED") {
                 notices.push({
                   kind: "route",
-                  title: "Delivery route updated",
-                  message: `A new delivery route was assigned to ${run.shelter_name}.`,
+                  title: "Destination changed during delivery",
+                  message: `Review the new destination for run #${run.run_id.slice(0, 8)}.`,
+                  runId: run.run_id,
                 });
               }
               continue;
             }
 
-            if (previous.shelter_need_id !== run.shelter_need_id) {
+            if (
+              run.status === "REROUTE_NEEDED" &&
+              previous.shelter_need_id !== run.shelter_need_id
+            ) {
               notices.push({
                 kind: "route",
                 title: "Delivery destination changed",
                 message: `Run #${run.run_id.slice(0, 8)} is now headed to ${run.shelter_name}.`,
+                runId: run.run_id,
               });
             } else if (
               run.status === "REROUTE_NEEDED" &&
@@ -149,6 +191,7 @@ export default function AppShell({
                 kind: "route",
                 title: "Mid-route change needs attention",
                 message: `A shelter need changed for run #${run.run_id.slice(0, 8)}. Review its suggested destination.`,
+                runId: run.run_id,
               });
             } else if (
               run.status === "REROUTE_NEEDED" &&
@@ -159,6 +202,7 @@ export default function AppShell({
                 kind: "route",
                 title: "New destination suggested",
                 message: `A new destination is available for run #${run.run_id.slice(0, 8)}.`,
+                runId: run.run_id,
               });
             }
           }
@@ -214,390 +258,271 @@ export default function AppShell({
     };
   }, [hasToken]);
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileOpen(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = "";
+    };
+  }, [mobileOpen]);
+
   function signOut() {
     localStorage.removeItem("blanket-run-token");
     setHasToken(false);
     setDispatchNotice(null);
+    setTrackingActive(false);
     setUserName("");
-    setUserHandle("");
     setUserCity("");
     setUserRole("");
-    location.href = "/login";
+    router.push("/login");
   }
 
   const firstName = userName.split(" ")[0];
-  const greeting = firstName
-    ? `Good evening, ${firstName}!`
-    : hasToken
-      ? "Welcome back"
-      : "Welcome";
   const initials = userName
     .split(" ")
-    .map((p) => p[0])
+    .map((part) => part[0])
     .join("")
     .slice(0, 2)
     .toUpperCase();
   const profileSubtitle = !hasToken
     ? "Sign in to view your profile"
     : profileLoaded
-      ? userCity || userRole || "Profile details unavailable"
+      ? profileUnavailable
+        ? "Profile unavailable"
+        : userCity || userRole || "Profile details unavailable"
       : "Loading profile…";
+  const liveTrackingLink: NavigationItem = {
+    href: "/live-tracking",
+    label: "Live Tracking",
+    icon: MapPin,
+    badge: "Live",
+  };
+  const visibleMainLinks = trackingActive
+    ? [mainLinks[0], liveTrackingLink, ...mainLinks.slice(1)]
+    : mainLinks;
+  const activePage = [...visibleMainLinks, ...personalLinks].find(
+    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
+  );
+  const pageTitle = activePage?.label ?? "Winter Relief Dispatch";
+
+  function renderLinks(items: NavigationItem[]) {
+    return items.map(({ href, label, icon: Icon, badge }) => {
+      const active = pathname === href || pathname.startsWith(`${href}/`);
+      return (
+        <Link
+          key={href}
+          href={href}
+          onClick={() => setMobileOpen(false)}
+          aria-current={active ? "page" : undefined}
+          className={`app-nav-link ${active ? "is-active" : ""}`}
+        >
+          <span className="app-nav-link-label">
+            <Icon className="h-4 w-4" aria-hidden="true" />
+            <span>{label}</span>
+          </span>
+          {badge && <span className="app-nav-badge">{badge}</span>}
+        </Link>
+      );
+    });
+  }
+
+  function renderAuthAction() {
+    return hasToken ? (
+      <button type="button" onClick={signOut} className="app-signout-button">
+        <LogOut className="h-4 w-4" aria-hidden="true" />
+        Sign out
+      </button>
+    ) : (
+      <Link href="/login" onClick={() => setMobileOpen(false)} className="app-auth-link">
+        <User className="h-4 w-4" aria-hidden="true" />
+        Sign in
+      </Link>
+    );
+  }
 
   return (
-    <div
-      data-theme={theme}
-      className={`app-shell flex min-h-screen bg-[#f5f8f6] text-[#172b4d] ${theme === "dark" ? "app-shell-dark" : ""} ${layout === "dashboard" ? "dashboard-shell" : ""}`}
-    >
-      {dispatchNotice && (
-        <div
-          className="fixed left-1/2 top-4 z-[80] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 rounded-2xl border border-[#d5e0da] bg-white p-4 text-[#172b4d] shadow-xl"
-          role="alert"
-        >
-          <div className="flex items-start gap-3">
-            <Bell className="mt-0.5 h-5 w-5 shrink-0 text-[#0b6e4f]" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-extrabold">{dispatchNotice.title}</p>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                {dispatchNotice.message}
-              </p>
-              <Link
-                href="/mid-route"
-                onClick={() => setDispatchNotice(null)}
-                className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-[#0b6e4f]"
-              >
-                Review delivery <Route className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDispatchNotice(null)}
-              className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-              aria-label="Dismiss delivery alert"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      )}
-      {/* Desktop Sidebar */}
-      <aside
-        className={
-          layout === "dashboard"
-            ? "dashboard-rail sticky top-0 hidden h-screen w-[72px] shrink-0 flex-col justify-between p-3 lg:flex"
-            : "hidden w-64 shrink-0 flex-col justify-between border-r border-[#e1eae4] bg-white p-4 lg:flex"
-        }
-      >
+    <div className="app-shell">
+      <aside className="app-sidebar" aria-label="Sidebar navigation">
         <div>
-          <Link
-            href="/dashboard"
-            aria-label="Blanket Run dashboard"
-            className={layout === "dashboard" ? "dashboard-rail-logo" : "flex items-center gap-3 px-2 py-1"}
-          >
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-[#0b6e4f] text-white font-extrabold shadow-sm">
-              BR
-            </div>
-            {layout !== "dashboard" && (
-              <div>
-                <p className="text-sm font-extrabold leading-tight text-[#172b4d]">Blanket Run</p>
-                <p className="text-[11px] font-semibold text-slate-500">Social Impact RPG</p>
-              </div>
-            )}
+          <Link href="/" aria-label="Blanket Run home" className="app-brand">
+            <span className="app-brand-mark" aria-hidden="true">
+              <HeartHandshake className="h-5 w-5" />
+            </span>
+            <span>
+              <span className="app-brand-name block">Blanket Run</span>
+              <span className="app-brand-caption block">Winter Relief Dispatch</span>
+            </span>
           </Link>
 
-          {/* Mini Profile Card */}
-          {layout !== "dashboard" && (
-            <div className="mt-5 rounded-2xl border border-[#e1eae4] bg-[#f8fbf9] p-3">
-              <div className="flex items-center gap-2.5">
-                <div className="grid h-9 w-9 place-items-center rounded-full bg-[#dff3ea] text-xs font-extrabold text-[#0b6e4f]">
-                  {initials || <User className="h-4 w-4" aria-hidden="true" />}
-                </div>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-extrabold text-[#172b4d]">{userName || (hasToken ? "Your profile" : "Guest")}</p>
-                  <p className="truncate text-[11px] font-semibold text-slate-500">{profileSubtitle}</p>
-                </div>
-              </div>
+          <div className="app-profile-card">
+            <div className="app-profile-avatar" aria-hidden="true">
+              {initials || <User className="h-4 w-4" />}
             </div>
-          )}
-          {layout !== "dashboard" && (
-            <p className="mt-6 px-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-              Main
-            </p>
-          )}
-          <nav
-            aria-label="Main navigation"
-            className={layout === "dashboard" ? "dashboard-rail-nav mt-7" : "mt-1.5 space-y-1"}
-          >
-            {mainLinks.map(({ href, label, icon: Icon, badge }) => {
-              const active = pathname === href || pathname.startsWith(`${href}/`);
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  title={layout === "dashboard" ? label : undefined}
-                  aria-label={layout === "dashboard" ? label : undefined}
-                  aria-current={active ? "page" : undefined}
-                  className={
-                    layout === "dashboard"
-                      ? `dashboard-rail-link ${active ? "is-active" : ""}`
-                      : `app-nav-link flex items-center justify-between rounded-xl px-3 py-2 text-sm font-semibold transition ${
-                          active
-                            ? "app-nav-active bg-[#dff3ea] text-[#0b6e4f]"
-                            : "text-slate-600 hover:bg-slate-50 hover:text-[#172b4d]"
-                        }`
-                  }
-                >
-                  <span className={layout === "dashboard" ? "contents" : "flex items-center gap-2.5"}>
-                    <Icon className="h-4 w-4" />
-                    {layout === "dashboard" ? <span className="sr-only">{label}</span> : label}
-                  </span>
-                  {badge && layout !== "dashboard" && (
-                    <span className="rounded-full bg-[#0b6e4f] px-2 py-0.5 text-[10px] font-bold text-white">
-                      {badge}
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
+            <div className="app-profile-copy">
+              <strong>{userName || (hasToken ? "Your profile" : "Guest")}</strong>
+              <span>{profileSubtitle}</span>
+            </div>
+          </div>
+
+          <nav className="app-nav-section" aria-label="Main navigation">
+            <p className="app-nav-heading">Main</p>
+            <div className="app-nav-list">{renderLinks(visibleMainLinks)}</div>
           </nav>
 
-          {layout !== "dashboard" && (
-            <p className="mt-6 px-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-              Personal
-            </p>
-          )}
-          <nav
-            aria-label="Personal navigation"
-            className={layout === "dashboard" ? "dashboard-rail-nav mt-3" : "mt-1.5 space-y-1"}
-          >
-            {personalLinks.map(({ href, label, icon: Icon }) => {
-              const active = pathname === href || pathname.startsWith(`${href}/`);
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  title={layout === "dashboard" ? label : undefined}
-                  aria-label={layout === "dashboard" ? label : undefined}
-                  aria-current={active ? "page" : undefined}
-                  className={
-                    layout === "dashboard"
-                      ? `dashboard-rail-link ${active ? "is-active" : ""}`
-                      : `app-nav-link flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold transition ${
-                          active
-                            ? "app-nav-active bg-[#dff3ea] text-[#0b6e4f]"
-                            : "text-slate-600 hover:bg-slate-50 hover:text-[#172b4d]"
-                        }`
-                  }
-                >
-                  <Icon className="h-4 w-4" />
-                  {layout === "dashboard" ? <span className="sr-only">{label}</span> : label}
-                </Link>
-              );
-            })}
+          <nav className="app-nav-section" aria-label="Personal navigation">
+            <p className="app-nav-heading">Personal</p>
+            <div className="app-nav-list">{renderLinks(personalLinks)}</div>
           </nav>
         </div>
-
-        {layout === "dashboard" ? (
-          <div className="dashboard-rail-footer">
-            <button
-              type="button"
-              disabled
-              title="Settings are not available yet"
-              aria-label="Settings are not available yet"
-              className="dashboard-rail-link cursor-not-allowed opacity-50"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-            {hasToken ? (
-              <button
-                type="button"
-                onClick={signOut}
-                title="Sign out"
-                aria-label="Sign out"
-                className="dashboard-rail-link"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
-            ) : (
-              <Link href="/login" title="Sign in" aria-label="Sign in" className="dashboard-rail-link">
-                <User className="h-4 w-4" />
-              </Link>
-            )}
-          </div>
-        ) : (
-          <div className="border-t border-[#e1eae4] pt-3">
-            {hasToken ? (
-              <button
-                type="button"
-                onClick={signOut}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                <LogOut className="h-4 w-4" />
-                Sign out
-              </button>
-            ) : (
-              <Link
-                href="/login"
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0b6e4f] px-3 py-2.5 text-sm font-bold text-white"
-              >
-                <User className="h-4 w-4" />
-                Sign in
-              </Link>
-            )}
-          </div>
-        )}
+        <div className="app-sidebar-footer">{renderAuthAction()}</div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header
-          className={
-            layout === "dashboard"
-              ? "dashboard-topbar sticky top-0 z-20"
-              : "sticky top-0 z-20 border-b border-[#e1eae4] bg-white/95 backdrop-blur"
-          }
-        >
-          {layout === "dashboard" ? (
-            <div className="dashboard-topbar-inner">
-              <div className="min-w-0">
-                <p className="dashboard-welcome">Welcome back{firstName ? `, ${firstName}` : ""}</p>
-                <p className="dashboard-wordmark">Blanket Run</p>
+      <div className="app-content">
+        <header className="app-header">
+          <div className="app-header-inner">
+            <div className="app-header-start">
+              <button
+                type="button"
+                className="app-icon-button app-mobile-menu-button"
+                onClick={() => setMobileOpen(true)}
+                aria-controls="app-mobile-navigation"
+                aria-expanded={mobileOpen}
+                aria-label="Open navigation"
+              >
+                <Menu className="h-5 w-5" aria-hidden="true" />
+              </button>
+              <Link href="/" className="app-header-brand lg:hidden" aria-label="Blanket Run home">
+                <span className="app-brand-mark" aria-hidden="true">
+                  <HeartHandshake className="h-5 w-5" />
+                </span>
+              </Link>
+              <div>
+                <p className="app-header-greeting">
+                  {firstName ? `${timeGreeting}, ${firstName}` : timeGreeting}
+                </p>
+                <p className="app-header-title">{pageTitle}</p>
               </div>
-              <div className="dashboard-topbar-actions">
+            </div>
+
+            <div className="app-header-actions">
+              {onSearch && (
                 <form
                   role="search"
-                  className="dashboard-search"
+                  className="app-header-search"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    onSearch?.(searchQuery.trim());
+                    onSearch(searchQuery.trim());
                   }}
                 >
                   <input
                     type="search"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
-                    placeholder="Search missions..."
+                    placeholder="Search missions"
                     aria-label="Search missions"
                   />
-                  <button type="submit" className="dashboard-search-button" aria-label="Search">
-                    <Search className="h-4 w-4" />
+                  <button type="submit" aria-label="Search">
+                    <Search className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </form>
-                <Link
-                  href="/mid-route"
-                  className="dashboard-topbar-icon"
-                  title="Notifications"
-                  aria-label="Notifications"
-                >
-                  <Bell className="h-4 w-4" />
-                </Link>
-                <div className="dashboard-user">
-                  <div className="dashboard-user-avatar" aria-hidden="true">
-                    {initials || <User className="h-4 w-4" />}
-                  </div>
-                  <div className="hidden min-w-0 md:block">
-                    <p className="truncate text-xs font-bold">{userName || (hasToken ? "Neighbor" : "Guest")}</p>
-                    <p className="dashboard-user-handle truncate">@{userHandle || "neighbor"}</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : (
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setMobileOpen((v) => !v)}
-                className="rounded-lg border border-slate-200 p-2 text-slate-600 lg:hidden"
-                aria-label="Toggle navigation"
-              >
-                {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-              </button>
-              <div>
-                <p className="text-base font-extrabold text-[#172b4d] sm:text-lg">
-                  {greeting}
-                </p>
-                <p className="hidden text-xs text-slate-500 sm:block">
-                  {userName ? "Ready to coordinate winter relief today?" : "Explore current ways to help in your area."}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <div className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-[#f8fbf9] px-3 py-1.5 md:flex">
-                <Search className="h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search missions, shelters..."
-                  className="w-48 bg-transparent text-xs outline-none"
-                />
-              </div>
+              )}
               <Link
                 href="/mid-route"
-                className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50"
-                title="Mid-Route Alerts"
+                className="app-icon-button"
+                title="Notifications"
+                aria-label="Notifications"
               >
-                <Bell className="h-4 w-4" />
+                <Bell className="h-4 w-4" aria-hidden="true" />
               </Link>
-              <div className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#0b6e4f] bg-[#dff3ea] text-xs font-extrabold text-[#0b6e4f]">
+              <Link
+                href={hasToken ? "/dashboard" : "/login"}
+                className="app-header-avatar"
+                aria-label={hasToken ? "Open your dashboard" : "Sign in"}
+                title={hasToken ? "Your dashboard" : "Sign in"}
+              >
                 {initials || <User className="h-4 w-4" aria-hidden="true" />}
-              </div>
+              </Link>
             </div>
           </div>
-          )}
-
-          {layout !== "dashboard" && mobileOpen && (
-            <nav className="border-t border-[#e1eae4] bg-white px-4 py-3 lg:hidden">
-              <div className="grid grid-cols-2 gap-2">
-                {mainLinks.map(({ href, label }) => (
-                  <Link
-                    key={href}
-                    href={href}
-                    onClick={() => setMobileOpen(false)}
-                    className={`rounded-xl px-3 py-2 text-xs font-bold ${
-                      pathname === href
-                        ? "bg-[#dff3ea] text-[#0b6e4f]"
-                        : "bg-slate-50 text-slate-700"
-                    }`}
-                  >
-                    {label}
-                  </Link>
-                ))}
-              </div>
-            </nav>
-          )}
         </header>
 
-        <main
-          className={
-            layout === "dashboard"
-              ? "dashboard-main mx-auto w-full max-w-7xl flex-1 px-4 py-6 pb-24 sm:px-6 lg:pb-8"
-              : "mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6"
-          }
-        >
-          {children}
-        </main>
-        {layout === "dashboard" && (
-          <nav className="dashboard-mobile-nav lg:hidden" aria-label="Mobile navigation">
-            {[...mainLinks, ...personalLinks].map(({ href, label, icon: Icon }) => {
-              const active = pathname === href || pathname.startsWith(`${href}/`);
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  aria-label={label}
-                  aria-current={active ? "page" : undefined}
-                  className={`dashboard-mobile-link ${active ? "is-active" : ""}`}
-                >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                  <span>{label}</span>
-                </Link>
-              );
-            })}
-          </nav>
+        {dispatchNotice && (
+          <div className="dispatch-toast" role="alert">
+            <Bell className="dispatch-toast-icon mt-0.5 h-5 w-5" aria-hidden="true" />
+            <div className="dispatch-toast-copy">
+              <strong className="text-sm">{dispatchNotice.title}</strong>
+              <p>{dispatchNotice.message}</p>
+              <Link
+                href={
+                  dispatchNotice.runId
+                    ? `/mid-route?run=${encodeURIComponent(dispatchNotice.runId)}`
+                    : "/mid-route"
+                }
+                onClick={() => setDispatchNotice(null)}
+                className="dispatch-toast-link"
+              >
+                Review destination <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDispatchNotice(null)}
+              className="dispatch-toast-dismiss"
+              aria-label="Dismiss delivery alert"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         )}
+
+        <main className="app-main">{children}</main>
       </div>
+
+      {mobileOpen && (
+        <>
+          <button
+            type="button"
+            className="app-mobile-backdrop"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close navigation"
+          />
+          <aside
+            id="app-mobile-navigation"
+            className="app-mobile-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mobile navigation"
+          >
+            <div className="app-mobile-drawer-header">
+              <Link href="/" onClick={() => setMobileOpen(false)} aria-label="Blanket Run home">
+                <Brand />
+              </Link>
+              <button
+                type="button"
+                className="app-icon-button"
+                onClick={() => setMobileOpen(false)}
+                aria-label="Close navigation"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <nav className="app-nav-section" aria-label="Main navigation">
+              <p className="app-nav-heading">Main</p>
+              <div className="app-nav-list">{renderLinks(visibleMainLinks)}</div>
+            </nav>
+            <nav className="app-nav-section" aria-label="Personal navigation">
+              <p className="app-nav-heading">Personal</p>
+              <div className="app-nav-list">{renderLinks(personalLinks)}</div>
+            </nav>
+            <div className="app-sidebar-footer">{renderAuthAction()}</div>
+          </aside>
+        </>
+      )}
     </div>
   );
 }

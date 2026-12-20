@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CheckCircle2, ArrowRight, ArrowLeft } from "lucide-react";
+import { CheckCircle2, ArrowRight, ArrowLeft, HeartHandshake } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 
-const steps = ["1. Details", "2. Role", "3. Interests", "4. Avatar", "5. Welcome"];
+const stepLabels = ["Account details", "Your role", "Interests", "Avatar", "Welcome"];
 
 const roles = [
   { id: "VOLUNTEER_RUNNER", title: "Volunteer runner", desc: "Pick up and deliver useful supplies" },
@@ -39,17 +39,17 @@ async function responseError(response: Response, fallback: string) {
   if (typeof message === "string" && message.trim()) return message;
 
   if (response.status === 404) {
-    return `${fallback} The auth API route was not found; check the backend URL and API prefix.`;
+    return `${fallback} The account service route was not found. Check the service configuration.`;
   }
   if (response.status >= 500) {
-    return `${fallback} The API returned HTTP ${response.status}. Check that the backend is running at localhost:8000 and Cognito is configured.`;
+    return `${fallback} The account service is temporarily unavailable (HTTP ${response.status}). Please try again later.`;
   }
   return `${fallback} (HTTP ${response.status}).`;
 }
 
 function requestError(error: unknown, fallback: string) {
   if (error instanceof TypeError && /fetch/i.test(error.message)) {
-    return "Cannot reach the auth API. Start the backend at localhost:8000 and check its Cognito configuration.";
+    return "We couldn't connect to the account service. Check your connection and try again.";
   }
   return error instanceof Error ? error.message : fallback;
 }
@@ -69,7 +69,7 @@ export default function RegisterPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [city, setCity] = useState("Delhi");
+  const [city, setCity] = useState("");
   const [role, setRole] = useState(roles[0].id);
   const [interests, setInterests] = useState<string[]>(["Winter Blanket Drives"]);
   const [avatar, setAvatar] = useState(avatars[0].id);
@@ -218,8 +218,8 @@ export default function RegisterPage() {
       <div className="mx-auto max-w-3xl">
         <div className="flex items-center justify-between">
           <Link href="/" className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-2xl bg-[var(--lime)] text-sm font-extrabold text-[var(--ink)]">
-              BR
+            <div className="grid h-10 w-10 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]">
+              <HeartHandshake className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <p className="text-sm font-extrabold">Blanket Run</p>
@@ -227,9 +227,6 @@ export default function RegisterPage() {
             </div>
           </Link>
           <div className="flex flex-col items-end gap-2">
-            <span className="rounded-full bg-[#202a16] px-3 py-1 text-xs font-extrabold text-[var(--lime)]">
-              Step {step + 1} of 5
-            </span>
             <Link href="/login" className="auth-link whitespace-nowrap text-xs font-semibold">
               <span className="sm:hidden">Sign in</span>
               <span className="hidden sm:inline">Already a member? Sign in</span>
@@ -237,25 +234,18 @@ export default function RegisterPage() {
           </div>
         </div>
 
-        {/* Stepper */}
-        <div className="auth-card mt-6 p-3 sm:p-4">
-          <div className="grid grid-cols-5 gap-2">
-            {steps.map((label, idx) => (
-              <div
-                key={label}
-                className={`auth-step px-2 py-2 text-center text-[10px] font-bold sm:text-xs ${
-                  idx === step
-                    ? "auth-step-current"
-                    : idx < step
-                      ? "auth-step-complete"
-                      : ""
-                }`}
-              >
-                {label}
-              </div>
-            ))}
-          </div>
-          <div className="auth-progress-track mt-3 h-1.5 w-full overflow-hidden rounded-full">
+        <div className="auth-card mt-6 p-4 sm:p-5" aria-label="Registration progress">
+          <p className="text-sm font-bold text-[var(--cream)]">
+            Step {step + 1} of 5: {stepLabels[step]}
+          </p>
+          <div
+            className="auth-progress-track mt-3 h-2 w-full overflow-hidden rounded-full"
+            role="progressbar"
+            aria-label="Registration progress"
+            aria-valuemin={1}
+            aria-valuemax={5}
+            aria-valuenow={step + 1}
+          >
             <div
               className="auth-progress-fill h-full rounded-full transition-all"
               style={{ width: `${((step + 1) / 5) * 100}%` }}
@@ -314,7 +304,7 @@ export default function RegisterPage() {
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     autoComplete="address-level2"
-                    placeholder="Your city"
+                    placeholder="Delhi"
                     className="auth-input mt-1.5 px-3 py-2.5 text-sm"
                   />
                 </label>
@@ -327,17 +317,31 @@ export default function RegisterPage() {
               <p className="auth-eyebrow">Step 2 · Your role</p>
               <h1 className="mt-1 text-2xl font-extrabold">How would you like to help?</h1>
               <p className="mt-1 text-sm text-[var(--muted)]">This helps us suggest relevant activities. Account permissions are assigned separately.</p>
-              <div className="mt-5 grid gap-3">
+              <div className="mt-5 grid gap-3" role="group" aria-label="Choose your role">
                 {roles.map((r) => (
                   <button
                     key={r.id}
                     type="button"
                     onClick={() => setRole(r.id)}
                     aria-pressed={role === r.id}
-                    className="auth-choice w-full p-4 text-left"
+                    className={`auth-choice w-full p-4 text-left ${
+                      role === r.id ? "auth-choice-selected" : ""
+                    }`}
                   >
-                    <p className="font-bold">{r.title}</p>
-                    <p className="mt-0.5 text-sm text-[var(--muted)]">{r.desc}</p>
+                    <span className="flex items-center justify-between gap-4">
+                      <span>
+                        <span className="block font-bold">{r.title}</span>
+                        <span className="mt-0.5 block text-sm text-[var(--muted)]">
+                          {r.desc}
+                        </span>
+                      </span>
+                      {role === r.id && (
+                        <CheckCircle2
+                          className="h-5 w-5 shrink-0 text-[var(--lime)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -383,7 +387,9 @@ export default function RegisterPage() {
                     type="button"
                     aria-pressed={avatar === a.id}
                     onClick={() => setAvatar(a.id)}
-                    className="auth-choice p-4 text-center text-sm font-bold"
+                    className={`auth-choice p-4 text-center text-sm font-bold ${
+                      avatar === a.id ? "auth-choice-selected" : ""
+                    }`}
                   >
                     <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[var(--lime)] text-lg font-extrabold text-[var(--ink)]">{a.mark}</span>
                     <span className="mt-2 block">{a.label}</span>

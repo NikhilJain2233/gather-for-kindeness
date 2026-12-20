@@ -596,3 +596,158 @@ def test_run_cancel_restores_stock_and_shelter_incoming_lookups(
     ).json()["data"][0]
     assert need_after["in_transit_quantity"] == 0
     assert need_after["remaining_unclaimed_need"] == 15
+
+
+@pytest.mark.integration
+def test_campaign_live_locations_require_group_membership_and_volunteer_opt_in(
+    client: TestClient, mint_jwt
+) -> None:
+    actors = _setup_winter_actors(client, mint_jwt)
+    second_volunteer = {
+        "Authorization": (
+            f"Bearer {mint_jwt(sub='campaign-volunteer-two', email='vol2@test.org')}"
+        )
+    }
+
+    donation = client.post(
+        f"/api/v1/organizations/{actors['hub_org_id']}/donations",
+        headers=actors["hub_headers"],
+        json={
+            "title": "Shared Campaign Blankets",
+            "category": "CLOTHING",
+            "quantity": 10,
+            "unit": "BLANKETS",
+            "pickup_city": "Delhi",
+            "pickup_state": "Delhi",
+            "lat": 28.63,
+            "lng": 77.21,
+        },
+    ).json()["data"]
+    need = client.post(
+        f"/api/v1/dispatch/organizations/{actors['shelter_a_org_id']}/needs",
+        headers=actors["shelter_a_headers"],
+        json={
+            "title": "Shared Campaign Shelter Need",
+            "item_category": "HEAVY_BLANKETS",
+            "needed_quantity": 10,
+            "min_temp_c": 7.0,
+            "lat": 28.64,
+            "lng": 77.23,
+        },
+    ).json()["data"]
+
+    run_claims = []
+    for headers in (actors["vol_headers"], second_volunteer):
+        response = client.post(
+            "/api/v1/dispatch/claims",
+            headers=headers,
+            json={
+                "donation_id": donation["donation_id"],
+                "shelter_need_id": need["need_id"],
+                "quantity": 2,
+                "vehicle_type": "AUTO",
+            },
+        )
+        assert response.status_code == 201
+        run_claims.append((headers, response.json()["data"]))
+
+    for headers, claim in run_claims:
+        pickup = client.post(
+            f"/api/v1/dispatch/runs/{claim['run']['run_id']}/verify-pickup",
+            headers=headers,
+            json={"otp": claim["pickup_otp"]},
+        )
+        assert pickup.status_code == 200
+        assert pickup.json()["data"]["status"] == "IN_TRANSIT"
+
+    other_campaign_donation = client.post(
+        f"/api/v1/organizations/{actors['hub_org_id']}/donations",
+        headers=actors["hub_headers"],
+        json={
+            "title": "Separate Campaign Blankets",
+            "category": "CLOTHING",
+            "quantity": 5,
+            "unit": "BLANKETS",
+            "pickup_city": "Delhi",
+            "pickup_state": "Delhi",
+        },
+    ).json()["data"]
+    third_volunteer = {
+        "Authorization": (
+            f"Bearer {mint_jwt(sub='campaign-volunteer-three', email='vol3@test.org')}"
+        )
+    }
+    other_campaign_claim = client.post(
+        "/api/v1/dispatch/claims",
+        headers=third_volunteer,
+        json={
+            "donation_id": other_campaign_donation["donation_id"],
+            "shelter_need_id": need["need_id"],
+            "quantity": 2,
+            "vehicle_type": "AUTO",
+        },
+    ).json()["data"]
+    other_campaign_run_id = other_campaign_claim["run"]["run_id"]
+    other_campaign_pickup = client.post(
+        f"/api/v1/dispatch/runs/{other_campaign_run_id}/verify-pickup",
+        headers=third_volunteer,
+        json={"otp": other_campaign_claim["pickup_otp"]},
+    )
+    assert other_campaign_pickup.status_code == 200
+
+    first_run_id = run_claims[0][1]["run"]["run_id"]
+    second_run_id = run_claims[1][1]["run"]["run_id"]
+    location = client.put(
+        f"/api/v1/dispatch/runs/{first_run_id}/location",
+        headers=actors["vol_headers"],
+        json={"latitude": 28.62, "longitude": 77.22},
+    )
+    assert location.status_code == 200
+
+    group = client.get(
+        f"/api/v1/dispatch/runs/{second_run_id}/tracking",
+        headers=second_volunteer,
+    )
+    assert group.status_code == 200
+    member = next(
+        item for item in group.json()["data"] if item["run_id"] == first_run_id
+    )
+    assert member["location_latitude"] == 28.62
+    assert member["location_longitude"] == 77.22
+    assert "volunteer_id" not in member
+    assert {item["run_id"] for item in group.json()["data"]} == {
+        first_run_id,
+        second_run_id,
+    }
+
+    route = client.get(
+        f"/api/v1/dispatch/runs/{first_run_id}/route",
+        headers=second_volunteer,
+    )
+    assert route.status_code == 200
+
+    outsider = {
+        "Authorization": f"Bearer {mint_jwt(sub='campaign-outsider', email='outsider@test.org')}"
+    }
+    assert (
+        client.get(
+            f"/api/v1/dispatch/runs/{first_run_id}/tracking",
+            headers=outsider,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.put(
+            f"/api/v1/dispatch/runs/{first_run_id}/location",
+            headers=second_volunteer,
+            json={"latitude": 28.62, "longitude": 77.22},
+        ).status_code
+        == 403
+    )
+
+    stopped = client.delete(
+        f"/api/v1/dispatch/runs/{first_run_id}/location",
+        headers=actors["vol_headers"],
+    )
+    assert stopped.status_code == 200
+    assert stopped.json()["data"]["location_removed"] is True

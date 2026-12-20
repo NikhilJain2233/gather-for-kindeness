@@ -148,14 +148,14 @@ export default function ExploreMapPage() {
           <div className="card p-4">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                   Public shelter locations
                 </p>
                 <p className="text-lg font-extrabold">
                   {loading ? "Loading locations" : `${filtered.length} on map`}
                 </p>
               </div>
-              <MapPin className="h-5 w-5 text-[#0b6e4f]" aria-hidden="true" />
+              <MapPin className="h-5 w-5 text-[var(--lime)]" aria-hidden="true" />
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5">
               {(
@@ -176,8 +176,8 @@ export default function ExploreMapPage() {
                   aria-pressed={filter === value}
                   className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
                     filter === value
-                      ? "bg-[#0b6e4f] text-white"
-                      : "bg-slate-100 text-slate-600"
+                      ? "bg-[var(--lime)] text-[var(--ink)]"
+                      : "bg-[var(--surface-raised)] text-[var(--muted)]"
                   }`}
                 >
                   {label}
@@ -223,8 +223,8 @@ export default function ExploreMapPage() {
                 aria-pressed={active}
                 className={`card w-full p-4 text-left transition ${
                   active
-                    ? "border-2 border-[#0b6e4f] bg-[#f4fbf7]"
-                    : "hover:bg-slate-50"
+                    ? "border-2 border-[var(--lime)] bg-[var(--surface-raised)]"
+                    : "hover:bg-[var(--surface-raised)]"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -263,7 +263,7 @@ export default function ExploreMapPage() {
                 High
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#0b6e4f]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[var(--lime)]" />
                 Other shelter needs
               </span>
             </div>
@@ -293,9 +293,9 @@ export default function ExploreMapPage() {
             </div>
           </div>
 
-          <div className="mt-3 flex items-start gap-2 rounded-xl bg-[#f4f7f5] p-3 text-xs leading-relaxed text-slate-600">
+          <div className="mt-3 flex items-start gap-2 rounded-xl bg-[var(--surface-raised)] p-3 text-xs leading-relaxed text-slate-600">
             <ShieldCheck
-              className="mt-0.5 h-4 w-4 shrink-0 text-[#0b6e4f]"
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--lime)]"
               aria-hidden="true"
             />
             <div aria-live="polite">
@@ -319,7 +319,7 @@ export default function ExploreMapPage() {
             </p>
           )}
 
-          <div className="relative mt-4 overflow-hidden rounded-2xl border border-[#dce6e0] bg-[#eef3f0]">
+          <div className="relative mt-4 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
             <ExploreLeafletMap
               locations={filtered}
               selectedId={selected?.id ?? null}
@@ -327,14 +327,14 @@ export default function ExploreMapPage() {
               onSelect={setSelectedId}
             />
             {!loading && filtered.length === 0 && !needsUnavailable && (
-              <div className="pointer-events-none absolute inset-x-4 top-4 rounded-xl bg-white/95 p-3 text-center text-xs font-semibold text-slate-600 shadow">
+              <div className="map-empty-pill pointer-events-none absolute inset-x-4 top-4 rounded-xl p-3 text-center text-xs font-semibold shadow">
                 No shelter coordinates are available for this view.
               </div>
             )}
           </div>
 
           {selected && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e1eae4] bg-[#f8fbf9] p-4">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] p-4">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-base font-extrabold">{selected.title}</p>

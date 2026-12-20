@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import AppShell from "../components/AppShell";
 import { RunStatusBadge, SeverityBadge } from "../components/DispatchBadges";
 import {
@@ -23,6 +25,29 @@ import {
   verifyRunPickup,
 } from "../../lib/dispatch";
 
+const eventLabels: Record<string, string> = {
+  POOL_CLAIM_COMMITTED: "Pool claim committed",
+  MIDROUTE_REROUTE_SPLIT: "Mid-route reroute split",
+  COLD_WAVE_ALERT: "Cold-wave alert",
+};
+
+function formatEventType(value: string) {
+  return eventLabels[value] ??
+    value.toLowerCase().split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+}
+
+function MatchCardSkeleton() {
+  return (
+    <div className="card animate-pulse p-5" aria-hidden="true">
+      <div className="h-5 w-24 rounded bg-[var(--surface-raised)]" />
+      <div className="mt-4 h-6 w-2/3 rounded bg-[var(--surface-raised)]" />
+      <div className="mt-2 h-4 w-1/2 rounded bg-[var(--surface-raised)]" />
+      <div className="mt-5 h-16 rounded-xl bg-[var(--surface-raised)]" />
+      <div className="mt-5 h-10 rounded-full bg-[var(--surface-raised)]" />
+    </div>
+  );
+}
+
 export default function DispatchPage() {
   const [city, setCity] = useState("");
   const [vehicleType, setVehicleType] = useState<VehicleType>("AUTO");
@@ -31,6 +56,7 @@ export default function DispatchPage() {
   const [openNeeds, setOpenNeeds] = useState<ShelterNeed[]>([]);
   const [events, setEvents] = useState<DispatchEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [signedIn, setSignedIn] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -70,6 +96,7 @@ export default function DispatchPage() {
 
       const token =
         typeof window !== "undefined" ? localStorage.getItem("blanket-run-token") : null;
+      setSignedIn(Boolean(token));
       if (token) {
         const myRunsRes = await fetchMyRuns();
         setRuns(myRunsRes);
@@ -84,6 +111,8 @@ export default function DispatchPage() {
   }, [city, vehicleType]);
 
   useEffect(() => {
+    // Load dispatch matches and runs after the client mounts.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadData();
   }, [loadData]);
 
@@ -225,18 +254,18 @@ export default function DispatchPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="dispatch-filter-bar">
           <input
             type="text"
             value={city}
             onChange={(e) => setCity(e.target.value)}
             placeholder="Filter city (e.g. Delhi)"
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+            className="dispatch-filter-city"
           />
           <select
             value={vehicleType}
             onChange={(e) => setVehicleType(e.target.value as VehicleType)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"
+            className="dispatch-filter-vehicle"
           >
             {(Object.keys(VEHICLE_CAPACITY_MAP) as VehicleType[]).map((vt) => (
               <option key={vt} value={vt}>
@@ -244,7 +273,7 @@ export default function DispatchPage() {
               </option>
             ))}
           </select>
-          <button type="button" onClick={() => void loadData()} className="btn-secondary text-sm">
+          <button type="button" onClick={() => void loadData()} className="btn-secondary dispatch-filter-refresh">
             Refresh
           </button>
         </div>
@@ -262,15 +291,15 @@ export default function DispatchPage() {
       )}
 
       {lastClaim && (
-        <div className="mt-5 rounded-2xl border-2 border-[#159b70] bg-[#dff3ea] p-5">
+        <div className="dispatch-claim-confirmation mt-5 rounded-2xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-extrabold text-[#00694a]">
+          <h2 className="text-lg font-extrabold text-[var(--lime)]">
               Atomic Claim Confirmed — {lastClaim.run.shelter_name}
             </h2>
             <button
               type="button"
               onClick={() => setLastClaim(null)}
-              className="text-xs font-bold text-[#00694a] underline"
+            className="text-sm font-bold text-[var(--lime)] underline"
             >
               Dismiss
             </button>
@@ -278,16 +307,30 @@ export default function DispatchPage() {
           <p className="mt-1 text-sm text-slate-700">
             Save these one-time custody codes. They are only shown once at claim time:
           </p>
-          <div className="mt-3 flex flex-wrap gap-4">
+          <div className="mt-3 flex flex-wrap items-start gap-4">
             <div className="rounded-xl bg-white px-4 py-2">
-              <span className="text-xs font-bold uppercase text-slate-500">Pickup OTP</span>
-              <p className="font-mono text-xl font-extrabold text-[#172b4d]">
+              <span className="text-sm font-bold uppercase text-slate-500">Pickup OTP</span>
+              <p className="font-mono text-xl font-extrabold text-[var(--cream)]">
                 {lastClaim.pickup_otp}
               </p>
             </div>
+            <div className="rounded-xl bg-[var(--surface-raised)] p-3 text-center">
+              <QRCodeSVG
+                value={JSON.stringify({
+                  run_id: lastClaim.run.run_id,
+                  pickup_otp: lastClaim.pickup_otp,
+                })}
+                size={144}
+                bgColor="#f5f0e1"
+                fgColor="#0a0a0a"
+                level="Q"
+                aria-label={`Pickup handoff QR for run ${lastClaim.run.run_id}`}
+              />
+              <p className="mt-2 text-sm font-bold text-[var(--cream)]">Pickup handoff QR</p>
+            </div>
             <div className="rounded-xl bg-white px-4 py-2">
-              <span className="text-xs font-bold uppercase text-slate-500">Delivery PIN</span>
-              <p className="font-mono text-xl font-extrabold text-[#172b4d]">
+              <span className="text-sm font-bold uppercase text-slate-500">Delivery PIN</span>
+              <p className="font-mono text-xl font-extrabold text-[var(--cream)]">
                 {lastClaim.delivery_pin}
               </p>
             </div>
@@ -296,7 +339,7 @@ export default function DispatchPage() {
       )}
 
       {selectedMatch && (
-        <form onSubmit={submitClaim} className="card mt-6 border-2 border-[#159b70] p-6">
+        <form onSubmit={submitClaim} className="card mt-6 border-2 border-[var(--lime)] p-6">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="eyebrow">Claim Blanket Pool</p>
@@ -344,10 +387,24 @@ export default function DispatchPage() {
       <section className="mt-8">
         <h2 className="text-xl font-extrabold">Cold-Wave Priority Matches</h2>
         {loading ? (
-          <p className="mt-3 text-sm text-slate-500">Loading dispatch matches...</p>
+          <div className="mt-4 grid gap-4 md:grid-cols-2" role="status" aria-label="Loading dispatch matches">
+            {[0, 1, 2, 3].map((item) => <MatchCardSkeleton key={item} />)}
+          </div>
         ) : matches.length === 0 ? (
-          <div className="card mt-3 p-6 text-sm text-slate-600">
-            No active matches found. Register a donation and an open shelter need to generate matches.
+          <div className="card mt-3 p-6">
+            <h3 className="text-lg font-bold">No active dispatch matches</h3>
+            <p className="mt-2 text-sm text-[var(--muted)]">
+              Register available donation stock and an open shelter need to create a match.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-3">
+              {!signedIn && (
+                <Link href="/login" className="btn-primary">Sign in to claim</Link>
+              )}
+              {signedIn && (
+                <Link href="/donor/new" className="btn-primary">Register a donation</Link>
+              )}
+              <Link href="/explore" className="btn-secondary">Explore map</Link>
+            </div>
           </div>
         ) : (
           <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -368,18 +425,22 @@ export default function DispatchPage() {
                   <p className="text-sm text-slate-600">
                     From hub: <span className="font-semibold">{m.donation_title}</span> ({m.city})
                   </p>
-                  <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-[#f4f7f5] p-3 text-xs">
+                  <div className="dispatch-stock-grid mt-3 rounded-xl p-3">
                     <div>
-                      <span className="text-slate-500">Hub stock</span>
-                      <p className="font-bold">{m.available_quantity}</p>
+                      <span>Available</span>
+                      <p>{m.available_quantity}</p>
                     </div>
                     <div>
-                      <span className="text-slate-500">Shelter need</span>
-                      <p className="font-bold">{m.remaining_unclaimed_need}</p>
+                      <span>In transit</span>
+                      <p>{openNeeds.find((need) => need.need_id === m.shelter_need_id)?.in_transit_quantity ?? 0}</p>
                     </div>
                     <div>
-                      <span className="text-slate-500">Recommended</span>
-                      <p className="font-bold text-[#00694a]">{m.recommended_quantity}</p>
+                      <span>Need remaining</span>
+                      <p>{m.remaining_unclaimed_need}</p>
+                    </div>
+                    <div>
+                      <span>Inventory versions</span>
+                      <p>v{m.donation_version} / v{m.need_version}</p>
                     </div>
                   </div>
                   {m.reason_tags.length > 0 && (
@@ -451,6 +512,12 @@ export default function DispatchPage() {
                         )}
                         {(run.status === "IN_TRANSIT" || run.status === "REROUTE_NEEDED") && (
                           <>
+                            <Link
+                              href="/live-tracking"
+                              className="btn-secondary text-xs"
+                            >
+                              Open Live Tracking
+                            </Link>
                             <button
                               type="button"
                               onClick={() => openRunAction(run, "delivery")}
@@ -481,7 +548,7 @@ export default function DispatchPage() {
                   {isSelected && actionMode && (
                     <form
                       onSubmit={(e) => submitRunAction(e, run)}
-                      className="mt-4 rounded-xl border border-slate-200 bg-[#f4f7f5] p-4"
+                      className="mt-4 rounded-xl border border-slate-200 bg-[var(--surface-raised)] p-4"
                     >
                       {actionMode === "pickup" && (
                         <div className="flex flex-wrap items-end gap-3">
@@ -641,8 +708,8 @@ export default function DispatchPage() {
             events.map((ev) => (
               <div key={ev.event_id} className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
                 <div>
-                  <span className="font-mono text-xs font-bold text-[#00694a]">
-                    {ev.event_type}
+                  <span className="font-mono text-sm font-bold text-[var(--lime)]">
+                    {formatEventType(ev.event_type)}
                   </span>
                   <p className="text-slate-700">{ev.detail}</p>
                 </div>

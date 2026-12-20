@@ -87,7 +87,8 @@ export default function Volunteer() {
   }
   return (
     <AppShell>
-      <h1 className="text-3xl font-extrabold">Nearby pickup requests</h1>
+      <p className="eyebrow">Volunteer missions</p>
+      <h1 className="mt-1 text-3xl font-extrabold">Nearby Pickups</h1>
       <p className="mt-2 max-w-2xl text-slate-600">
         Your device location is requested only when you choose to search. It is
         sent once to find nearby offers and is not saved to your profile.
@@ -111,11 +112,6 @@ export default function Volunteer() {
               {hasSearched
                 ? "No nearby requests are available"
                 : "Search for nearby requests"}
-            </p>
-            <p className="mt-2 text-sm text-slate-600">
-              {hasSearched
-                ? "There are no pickup requests within 5 km right now."
-                : "Choose the button above to use your location for a one-time search."}
             </p>
           </div>
         )}

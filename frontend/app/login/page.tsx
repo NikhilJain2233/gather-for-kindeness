@@ -42,7 +42,7 @@ export default function Login() {
   return (
     <main className="auth-page grid min-h-screen items-center px-4 py-8 lg:grid-cols-2 lg:px-10">
       {/* Left Hero Panel */}
-      <section className="mx-auto flex w-full max-w-xl flex-col justify-center py-8 lg:min-h-[680px] lg:py-12 lg:pr-12">
+      <section className="order-2 mx-auto flex w-full max-w-xl flex-col justify-center py-6 lg:order-1 lg:min-h-[680px] lg:py-12 lg:pr-12">
         <Link href="/" className="mb-12 inline-flex w-fit items-center gap-3">
           <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]"><HeartHandshake className="h-5 w-5" /></span>
           <span>
@@ -72,7 +72,7 @@ export default function Login() {
       </section>
 
       {/* Right Auth Card */}
-      <section className="grid place-items-center py-6 lg:py-12">
+      <section className="order-1 grid place-items-center py-2 lg:order-2 lg:py-12">
         <div className="w-full max-w-md">
           <form className="auth-card p-6 sm:p-8" onSubmit={submit}>
             <h2 className="text-2xl font-bold">Sign in</h2>
@@ -85,9 +85,9 @@ export default function Login() {
               <input
                 name="email"
                 type="email"
-                placeholder="alex.rivera@blanketrun.org"
+                placeholder="you@example.com"
                 autoComplete="email"
-                className="auth-input mt-1.5 px-3.5 py-3 text-sm font-normal"
+                className="auth-input mt-1.5 px-3.5 py-3 text-base font-normal"
                 required
               />
             </label>
@@ -99,7 +99,7 @@ export default function Login() {
                   name="password"
                   type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
-                  className="auth-input pr-10 py-3 pl-3.5 text-sm font-normal"
+                  className="auth-input pr-10 py-3 pl-3.5 text-base font-normal"
                   required
                 />
                 <button
