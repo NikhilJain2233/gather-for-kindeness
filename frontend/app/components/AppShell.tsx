@@ -83,9 +83,11 @@ function Brand() {
 export default function AppShell({
   children,
   onSearch,
+  wideContent = false,
 }: {
   children: React.ReactNode;
   onSearch?: (query: string) => void;
+  wideContent?: boolean;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -300,11 +302,9 @@ export default function AppShell({
     href: "/live-tracking",
     label: "Live Tracking",
     icon: MapPin,
-    badge: "Live",
+    badge: trackingActive ? "Live" : undefined,
   };
-  const visibleMainLinks = trackingActive
-    ? [mainLinks[0], liveTrackingLink, ...mainLinks.slice(1)]
-    : mainLinks;
+  const visibleMainLinks = [mainLinks[0], liveTrackingLink, ...mainLinks.slice(1)];
   const activePage = [...visibleMainLinks, ...personalLinks].find(
     (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
   );
@@ -480,7 +480,9 @@ export default function AppShell({
           </div>
         )}
 
-        <main className="app-main">{children}</main>
+        <main className={`app-main${wideContent ? " app-main--wide" : ""}`}>
+          {children}
+        </main>
       </div>
 
       {mobileOpen && (

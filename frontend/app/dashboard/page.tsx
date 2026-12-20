@@ -19,6 +19,119 @@ interface MissionParticipation {
   status: string;
 }
 
+const localPreviewMatches: DispatchMatch[] = [
+  {
+    donation_id: "preview-donation-1",
+    donation_title: "Community Blanket Drive",
+    available_quantity: 80,
+    donation_version: 1,
+    shelter_need_id: "preview-need-1",
+    shelter_name: "Seva Night Shelter",
+    remaining_unclaimed_need: 34,
+    need_version: 1,
+    city: "Delhi",
+    distance_km: 3.2,
+    recommended_quantity: 20,
+    cold_wave_severity: "CRITICAL",
+    min_temp_c: 2,
+    match_score: 98,
+    reason_tags: ["nearby", "urgent need", "cold wave"],
+  },
+  {
+    donation_id: "preview-donation-2",
+    donation_title: "Warm Nights Collection",
+    available_quantity: 45,
+    donation_version: 1,
+    shelter_need_id: "preview-need-2",
+    shelter_name: "Hope Community Shelter",
+    remaining_unclaimed_need: 28,
+    need_version: 1,
+    city: "Noida",
+    distance_km: 8.6,
+    recommended_quantity: 18,
+    cold_wave_severity: "HIGH",
+    min_temp_c: 5,
+    match_score: 86,
+    reason_tags: ["high need", "nearby"],
+  },
+  {
+    donation_id: "preview-donation-3",
+    donation_title: "Winter Essentials Fund",
+    available_quantity: 60,
+    donation_version: 1,
+    shelter_need_id: "preview-need-3",
+    shelter_name: "Nayi Subah Care Center",
+    remaining_unclaimed_need: 42,
+    need_version: 1,
+    city: "Gurugram",
+    distance_km: 12.4,
+    recommended_quantity: 16,
+    cold_wave_severity: "NORMAL",
+    min_temp_c: 9,
+    match_score: 72,
+    reason_tags: ["stock available", "shelter match"],
+  },
+];
+
+const localPreviewRuns: DispatchRun[] = [
+  {
+    run_id: "preview-run-1",
+    donation_id: "preview-donation-1",
+    donation_org_id: "preview-donor-org",
+    shelter_need_id: "preview-need-1",
+    shelter_org_id: "preview-shelter-org",
+    shelter_name: "Seva Night Shelter",
+    volunteer_id: "preview-volunteer",
+    vehicle_type: "BIKE",
+    claimed_quantity: 12,
+    collected_quantity: 12,
+    delivered_quantity: null,
+    surplus_quantity: 0,
+    suggested_reroute_need_id: null,
+    rerouted_from_need_id: null,
+    status: "IN_TRANSIT",
+    proof_object_keys: [],
+    discrepancy_reason: null,
+    cancel_reason: null,
+    distance_km: 3.2,
+    version: 1,
+    created_at: "2026-12-20T08:30:00Z",
+    updated_at: "2026-12-20T09:10:00Z",
+    delivered_at: null,
+  },
+  {
+    run_id: "preview-run-2",
+    donation_id: "preview-donation-2",
+    donation_org_id: "preview-donor-org",
+    shelter_need_id: "preview-need-2",
+    shelter_org_id: "preview-shelter-org",
+    shelter_name: "Hope Community Shelter",
+    volunteer_id: "preview-volunteer-2",
+    vehicle_type: "CAR",
+    claimed_quantity: 18,
+    collected_quantity: null,
+    delivered_quantity: null,
+    surplus_quantity: 0,
+    suggested_reroute_need_id: null,
+    rerouted_from_need_id: null,
+    status: "CLAIMED",
+    proof_object_keys: [],
+    discrepancy_reason: null,
+    cancel_reason: null,
+    distance_km: null,
+    version: 1,
+    created_at: "2026-12-20T09:00:00Z",
+    updated_at: "2026-12-20T09:00:00Z",
+    delivered_at: null,
+  },
+];
+
+const localPreviewParticipations: MissionParticipation[] = [
+  { status: "COMPLETED" },
+  { status: "IN_PROGRESS" },
+  { status: "SUBMITTED" },
+];
+
 type MissionFilter = "ALL" | "CRITICAL" | "HIGH" | "NORMAL";
 
 const missionFilters: { label: string; value: MissionFilter }[] = [
@@ -123,6 +236,7 @@ export default function Dashboard() {
   const [participations, setParticipations] = useState<MissionParticipation[]>([]);
   const [loading, setLoading] = useState(true);
   const [accessChecked, setAccessChecked] = useState(false);
+  const [localPreview, setLocalPreview] = useState(false);
   const [matchesUnavailable, setMatchesUnavailable] = useState(false);
   const [activityUnavailable, setActivityUnavailable] = useState(false);
   const [runsUnavailable, setRunsUnavailable] = useState(false);
@@ -132,11 +246,21 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!localStorage.getItem("blanket-run-token")) {
+      if (process.env.NODE_ENV === "development") {
+        // Keep local dashboard work possible when auth services are unavailable.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setLocalPreview(true);
+        setMatches(localPreviewMatches);
+        setRuns(localPreviewRuns);
+        setParticipations(localPreviewParticipations);
+        setLoading(false);
+        setAccessChecked(true);
+        return;
+      }
       router.replace("/login");
       return;
     }
     // Reveal the dashboard only after the client-side auth check succeeds.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setAccessChecked(true);
 
     let cancelled = false;
@@ -210,6 +334,11 @@ export default function Dashboard() {
 
   return (
     <AppShell onSearch={setSearchQuery}>
+      {localPreview && (
+        <p className="dashboard-preview-notice" role="note">
+          Local development preview - sample data only; authentication and APIs are not connected.
+        </p>
+      )}
       <div className="dashboard-content space-y-6 sm:space-y-7">
         <section className="dashboard-heading-row">
           <div>

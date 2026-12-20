@@ -44,11 +44,18 @@ export default function DispatchRouteMap({
         if (cancelled || !containerRef.current) return;
 
         const map = L.map(containerRef.current, { scrollWheelZoom: false });
-        L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+        const tiles = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
           attribution:
-            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+          subdomains: "abc",
           maxZoom: 19,
         }).addTo(map);
+        tiles.on("tileerror", () => {
+          if (!cancelled) setMapUnavailable(true);
+        });
+        tiles.on("tileload", () => {
+          if (!cancelled) setMapUnavailable(false);
+        });
         map.setView([20, 0], 2);
         mapRef.current = map;
         setLeaflet(L);

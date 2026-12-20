@@ -513,7 +513,7 @@ export default function DispatchPage() {
                         {(run.status === "IN_TRANSIT" || run.status === "REROUTE_NEEDED") && (
                           <>
                             <Link
-                              href="/live-tracking"
+                              href={`/live-tracking?run=${encodeURIComponent(run.run_id)}`}
                               className="btn-secondary text-xs"
                             >
                               Open Live Tracking
