@@ -132,15 +132,28 @@ export default function LiveTrackingMap({
         map.setView([28.6139, 77.209], 11);
 
         let fallbackLayer: TileLayer | null = null;
+        let labelsLayer: TileLayer | null = null;
         let errorCount = 0;
 
+        // Esri ArcGIS Dark Gray Canvas + crisp transparent labels (zero API key, zero watermark).
         const darkTiles = L.tileLayer(
-          "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+          "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
           {
             attribution:
-              '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-            subdomains: "abcd",
+              'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, OpenStreetMap',
+            maxNativeZoom: 16,
             maxZoom: 19,
+            className: "zt-tiles-esri-dark",
+          }
+        ).addTo(map);
+
+        labelsLayer = L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          {
+            maxNativeZoom: 16,
+            maxZoom: 19,
+            opacity: 0.92,
+            className: "zt-tiles-esri-labels",
           }
         ).addTo(map);
 
@@ -152,6 +165,7 @@ export default function LiveTrackingMap({
           if (!cancelled && errorCount >= 3 && !tileFallbackUsedRef.current) {
             tileFallbackUsedRef.current = true;
             darkTiles.removeFrom(map);
+            labelsLayer?.removeFrom(map);
             fallbackLayer = L.tileLayer(
               "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
               {

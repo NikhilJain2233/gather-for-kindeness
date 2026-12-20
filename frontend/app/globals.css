@@ -3371,6 +3371,15 @@ textarea {
   background: #0d0f12;
 }
 
+.zt-tiles-esri-dark {
+  filter: brightness(0.58) contrast(1.22);
+}
+
+.zt-tiles-esri-labels {
+  pointer-events: none;
+  filter: brightness(1.15);
+}
+
 .zt-tiles-dark-fallback {
   filter: invert(92%) hue-rotate(180deg) brightness(0.92) contrast(0.92) saturate(0.4);
 }
