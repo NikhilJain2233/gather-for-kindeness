@@ -48,12 +48,18 @@ export default function ExploreLeafletMap({
         const map = L.map(containerRef.current, {
           scrollWheelZoom: false,
         });
-        L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+        const tiles = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
           attribution:
-            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-          subdomains: "abcd",
+            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+          subdomains: "abc",
           maxZoom: 19,
         }).addTo(map);
+        tiles.on("tileerror", () => {
+          if (!cancelled) setMapUnavailable(true);
+        });
+        tiles.on("tileload", () => {
+          if (!cancelled) setMapUnavailable(false);
+        });
         map.setView([28.6139, 77.209], 11);
         mapRef.current = map;
         setLeaflet(L);

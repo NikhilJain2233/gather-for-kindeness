@@ -7,24 +7,20 @@ import {
   LocateFixed,
   MapPin,
   Package,
-  Phone,
   Search,
   Truck,
   X,
 } from "lucide-react";
 import AppShell from "../components/AppShell";
 import LiveTrackingMap, { LiveTrackingMarker } from "../components/LiveTrackingMap";
-import { apiFetch } from "../../lib/api";
 import {
   DispatchTrackingMember,
   DispatchRoute,
   fetchDispatchRoute,
   fetchDispatchTrackingGroup,
   fetchMyRuns,
-  fetchShelterNeeds,
   shareDispatchLocation,
   stopSharingDispatchLocation,
-  ShelterNeed,
 } from "../../lib/dispatch";
 
 type FleetFilter = "ALL" | "MOVING" | "DELAYED";
@@ -43,26 +39,37 @@ function formatTimestamp(value: string) {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function runLabel(run: DispatchTrackingMember) {
+  return `${run.vehicle_type} · ${run.run_id.slice(-6).toUpperCase()}`;
+}
+
+function driverLabel(run: DispatchTrackingMember, currentUserRunId: string | null) {
+  return run.run_id === currentUserRunId ? "You" : "Campaign volunteer";
+}
+
 export default function LiveTrackingPage() {
   const [runs, setRuns] = useState<DispatchTrackingMember[]>([]);
-  const [needs, setNeeds] = useState<ShelterNeed[]>([]);
   const [routes, setRoutes] = useState<Record<string, DispatchRoute>>({});
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [filter, setFilter] = useState<FleetFilter>("ALL");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [authRequired, setAuthRequired] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [liveConnected, setLiveConnected] = useState(true);
+  const [liveConnected, setLiveConnected] = useState(false);
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
-  const [profileName, setProfileName] = useState("");
   const [currentUserRunId, setCurrentUserRunId] = useState<string | null>(null);
   const [locationSharing, setLocationSharing] = useState(false);
+  const hasLoadedRef = useRef(false);
+  const requestInFlightRef = useRef(false);
   const watchIdRef = useRef<number | null>(null);
   const lastLocationSentAtRef = useRef(0);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    if (requestInFlightRef.current) return;
+    requestInFlightRef.current = true;
+    if (!hasLoadedRef.current) setLoading(true);
     setError("");
     try {
       const myRuns = await fetchMyRuns();
@@ -76,22 +83,27 @@ export default function LiveTrackingPage() {
         setRoutes({});
         setCurrentUserRunId(null);
         setUserLocation(null);
+        setLocationSharing(false);
+        setLastUpdated(new Date());
+        setLiveConnected(true);
         return;
       }
 
-      const [groupResult, needResult] = await Promise.allSettled([
-        fetchDispatchTrackingGroup(anchorRun.run_id),
-        fetchShelterNeeds({ status: "OPEN", limit: 50 }),
-      ]);
-      if (groupResult.status !== "fulfilled") throw groupResult.reason;
-      const nextRuns: DispatchTrackingMember[] = groupResult.value;
+      const nextRuns = await fetchDispatchTrackingGroup(anchorRun.run_id);
+      if (!nextRuns.some((run) => run.run_id === anchorRun.run_id)) {
+        throw new Error("The active campaign did not return your assigned run.");
+      }
+      const routeEntries = await Promise.all(
+        nextRuns.map(async (run) => [run.run_id, await fetchDispatchRoute(run.run_id)] as const)
+      );
+      const nextRoutes = Object.fromEntries(routeEntries);
       setRuns(nextRuns);
-      setNeeds(needResult.status === "fulfilled" ? needResult.value : []);
       setCurrentUserRunId(anchorRun.run_id);
       setSelectedRunId((current) =>
         nextRuns.some((run) => run.run_id === current) ? current : anchorRun.run_id
       );
       const currentMember = nextRuns.find((run) => run.run_id === anchorRun.run_id);
+      const hasSharedLocation = Boolean(currentMember?.location_updated_at);
       setUserLocation(
         currentMember &&
           currentMember.location_latitude !== null &&
@@ -102,14 +114,7 @@ export default function LiveTrackingPage() {
             }
           : null
       );
-
-      const routeEntries = await Promise.allSettled(
-        nextRuns.map(async (run) => [run.run_id, await fetchDispatchRoute(run.run_id)] as const)
-      );
-      const nextRoutes: Record<string, DispatchRoute> = {};
-      for (const entry of routeEntries) {
-        if (entry.status === "fulfilled") nextRoutes[entry.value[0]] = entry.value[1];
-      }
+      setLocationSharing(watchIdRef.current !== null || hasSharedLocation);
       setRoutes(nextRoutes);
       setLastUpdated(new Date());
       setLiveConnected(true);
@@ -117,22 +122,31 @@ export default function LiveTrackingPage() {
       setError(err instanceof Error ? err.message : "Live tracking data could not be loaded.");
       setLiveConnected(false);
     } finally {
+      hasLoadedRef.current = true;
+      requestInFlightRef.current = false;
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    // Initial campaign data is fetched after the client mounts.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadData();
-    const interval = window.setInterval(() => void loadData(), 15_000);
-    apiFetch("/v1/users/me")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body) => {
-        if (body?.data?.full_name) setProfileName(body.data.full_name);
-      })
-      .catch(() => {});
-    return () => window.clearInterval(interval);
+    let cancelled = false;
+    let interval: number | undefined;
+    const checkAuthentication = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      if (!localStorage.getItem("blanket-run-token")) {
+        setAuthRequired(true);
+        setLoading(false);
+        return;
+      }
+      void loadData();
+      interval = window.setInterval(() => void loadData(), 15_000);
+    };
+    void checkAuthentication();
+    return () => {
+      cancelled = true;
+      if (interval !== undefined) window.clearInterval(interval);
+    };
   }, [loadData]);
 
   function startSharingLocation() {
@@ -153,18 +167,20 @@ export default function LiveTrackingPage() {
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
         };
-        setUserLocation(location);
         const now = Date.now();
         if (now - lastLocationSentAtRef.current < 10_000) return;
         lastLocationSentAtRef.current = now;
-        void shareDispatchLocation(currentUserRunId, location).catch((err: unknown) => {
-          setError(err instanceof Error ? err.message : "Your location could not be shared.");
-          setLocationSharing(false);
-          if (watchIdRef.current !== null) {
-            navigator.geolocation.clearWatch(watchIdRef.current);
-            watchIdRef.current = null;
-          }
-        });
+        void shareDispatchLocation(currentUserRunId, location)
+          .then(() => setUserLocation(location))
+          .catch((err: unknown) => {
+            setError(err instanceof Error ? err.message : "Your location could not be shared.");
+            setLocationSharing(false);
+            setUserLocation(null);
+            if (watchIdRef.current !== null) {
+              navigator.geolocation.clearWatch(watchIdRef.current);
+              watchIdRef.current = null;
+            }
+          });
       },
       (geoError) => {
         setError(
@@ -187,11 +203,11 @@ export default function LiveTrackingPage() {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
-    setLocationSharing(false);
-    setUserLocation(null);
     if (currentUserRunId) {
       try {
         await stopSharingDispatchLocation(currentUserRunId);
+        setLocationSharing(false);
+        setUserLocation(null);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Your shared location could not be removed.");
       }
@@ -226,9 +242,12 @@ export default function LiveTrackingPage() {
   const goodsInTransit = runs.reduce((sum, run) => sum + run.claimed_quantity, 0);
   const selectedRun = runs.find((run) => run.run_id === selectedRunId) ?? null;
   const selectedRoute = selectedRun ? routes[selectedRun.run_id] ?? null : null;
+  const selectedDriver = selectedRun
+    ? driverLabel(selectedRun, currentUserRunId)
+    : "";
 
-  const mapMarkers: LiveTrackingMarker[] = runs
-    .map((run) => ({
+  const mapMarkers: LiveTrackingMarker[] = useMemo(
+    () => runs.map((run) => ({
       runId: run.run_id,
       route: routes[run.run_id] ?? null,
       status: run.status,
@@ -237,23 +256,61 @@ export default function LiveTrackingPage() {
         : run.location_latitude !== null && run.location_longitude !== null
           ? { latitude: run.location_latitude, longitude: run.location_longitude }
           : null,
-    }));
+    })),
+    [currentUserRunId, routes, runs, userLocation]
+  );
 
-  if (!loading && activeRuns.length === 0 && !error) {
+  if (authRequired || loading || (activeRuns.length === 0 && !error)) {
     return (
-      <AppShell onSearch={setSearch}>
+      <AppShell wideContent>
         <div className="live-tracking-shell grid place-items-center p-6">
           <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-lg">
             <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--normal-fill)] text-[var(--lime)]">
               <Truck className="h-6 w-6" />
             </div>
-            <h1 className="mt-4 text-xl font-extrabold">No active campaign</h1>
+            <h1 className="mt-4 text-xl font-extrabold">
+              {authRequired
+                ? "Sign in to view live tracking"
+                : loading
+                  ? "Loading your campaign"
+                  : "No active campaign"}
+            </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
-              Live tracking starts after you verify pickup for a claimed run. Complete an active campaign to enable tracking.
+              {authRequired
+                ? "Only signed-in volunteers with an active run can view locations shared by participants in the same campaign."
+                : loading
+                  ? "Checking your assigned runs and their campaign members."
+                  : "A run appears here after pickup is verified. Campaign members only appear when they opt in to sharing their location."}
             </p>
-            <Link href="/dispatch" className="btn-primary mt-5">
-              Open Missions &amp; Dispatch
-            </Link>
+            {authRequired ? (
+              <Link href="/login" className="btn-primary mt-5">
+                Sign in
+              </Link>
+            ) : !loading ? (
+              <Link href="/dispatch" className="btn-primary mt-5">
+                Open Missions &amp; Dispatch
+              </Link>
+            ) : (
+              <span className="mt-5 inline-block text-sm text-slate-500" role="status">
+                Loading…
+              </span>
+            )}
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (!loading && activeRuns.length === 0 && error) {
+    return (
+      <AppShell wideContent>
+        <div className="live-tracking-shell grid place-items-center p-6">
+          <div className="max-w-md rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-lg">
+            <h1 className="text-xl font-extrabold">Tracking could not be loaded</h1>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">{error}</p>
+            <button type="button" className="btn-primary mt-5" onClick={() => void loadData()}>
+              Try again
+            </button>
           </div>
         </div>
       </AppShell>
@@ -261,7 +318,7 @@ export default function LiveTrackingPage() {
   }
 
   return (
-    <AppShell onSearch={setSearch}>
+    <AppShell wideContent>
       <div className="live-tracking-shell">
         <section className="live-statbar" aria-label="Operational statistics">
           <label className="live-search">
@@ -280,16 +337,31 @@ export default function LiveTrackingPage() {
             <div><strong>{delayedRuns.length}</strong><span>Route alerts</span></div>
           </div>
           <div className="live-status">
-            <span className={liveConnected ? "is-live" : ""}>{liveConnected ? "Live" : "Offline"}</span>
-            <small>{lastUpdated ? `Updated ${formatTimestamp(lastUpdated.toISOString())}` : "Updating..."}</small>
+            <span className={liveConnected ? "is-live" : ""}>
+              {liveConnected ? "Synced" : "Offline"}
+            </span>
+            <small>
+              {lastUpdated
+                ? `Updated ${formatTimestamp(lastUpdated.toISOString())} · every 15 sec`
+                : "Updating..."}
+            </small>
             <button
               type="button"
+              disabled={!currentUserRunId}
               onClick={() => void (locationSharing ? stopSharingLocation() : startSharingLocation())}
-              aria-label={locationSharing ? "Stop sharing my live location" : "Start sharing my live location"}
-              title={locationSharing ? "Stop sharing location" : "Share my location"}
+              aria-label={
+                locationSharing
+                  ? "Stop sharing my live location"
+                  : "Start sharing my live location"
+              }
+              title={
+                locationSharing
+                  ? "Stop sharing location"
+                  : "Share my location"
+              }
             >
               <LocateFixed className="h-4 w-4" />
-              <span>{locationSharing ? "Sharing" : "Share"}</span>
+              <span>{locationSharing ? "Stop sharing" : "Share location"}</span>
             </button>
           </div>
         </section>
@@ -303,7 +375,7 @@ export default function LiveTrackingPage() {
           {locationSharing ? "Your live location is being shared with opted-in volunteers on this campaign." : "Your live location is not being shared."}
         </p>
         <p className="live-map-note absolute left-5 top-[92px] z-20 rounded-lg px-3 py-2 text-[11px] shadow">
-          Location sharing is optional. Only volunteers on this same donation and shelter campaign can view opted-in locations.
+          Only opted-in campaign volunteers share locations. Lines connect pickup and destination points.
         </p>
 
         <div className="live-workspace">
@@ -311,9 +383,17 @@ export default function LiveTrackingPage() {
             <div className="live-fleet-heading">
               <div>
                 <p>Volunteer Fleet</p>
-                <strong>{loading ? "Loading" : `${runs.length} runs`}</strong>
+                <strong>
+                  {loading
+                    ? "Loading"
+                    : `${runs.length} active runs`}
+                </strong>
               </div>
-              <button type="button" onClick={() => void loadData()} aria-label="Refresh fleet">
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                aria-label="Refresh fleet"
+              >
                 <Clock3 className="h-4 w-4" />
               </button>
             </div>
@@ -332,7 +412,7 @@ export default function LiveTrackingPage() {
                       ? runs.length
                       : value === "MOVING"
                         ? runs.filter((run) => isMoving(run.status)).length
-                          : delayedRuns.length}
+                        : delayedRuns.length}
                   </span>
                 </button>
               ))}
@@ -341,13 +421,12 @@ export default function LiveTrackingPage() {
               {!loading && filteredRuns.length === 0 && (
                 <div className="live-empty">
                   <Package className="h-5 w-5" />
-                  <p>No dispatch runs match this view.</p>
+                  <p>No campaign runs match this view.</p>
                 </div>
               )}
               {filteredRuns.map((run) => {
                 const moving = isMoving(run.status);
-                const progress =
-                  run.status === "REROUTE_NEEDED" ? 75 : 65;
+                const driver = driverLabel(run, currentUserRunId);
                 return (
                   <button
                     key={run.run_id}
@@ -356,20 +435,25 @@ export default function LiveTrackingPage() {
                     onClick={() => setSelectedRunId(run.run_id)}
                   >
                     <span className={`live-avatar ${moving ? "is-moving" : ""}`}>
-                      {(profileName || "BR").split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}
+                      {driver.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}
                     </span>
                     <span className="live-fleet-card-body">
                       <span className="live-fleet-card-title">
-                        <strong>RUN-{run.run_id.slice(0, 4).toUpperCase()}</strong>
-                        <time>{formatTimestamp(run.updated_at)}</time>
+                        <strong>{runLabel(run)}</strong>
+                        <time
+                          title={
+                            run.location_updated_at
+                              ? `Location updated ${formatTimestamp(run.location_updated_at)}`
+                              : "This volunteer has not shared a location"
+                          }
+                        >
+                          {run.location_updated_at
+                            ? formatTimestamp(run.location_updated_at)
+                            : "No location"}
+                        </time>
                       </span>
                       <span className="live-fleet-card-subtitle">
-                        {run.run_id === currentUserRunId
-                          ? `${profileName || "You"} · Your run`
-                          : "Campaign volunteer"}
-                      </span>
-                      <span className="live-progress">
-                        <span style={{ width: `${progress}%` }} />
+                        {driver}{run.run_id === currentUserRunId ? " · Your run" : ""}
                       </span>
                       <span className="live-fleet-card-meta">
                         <span>{statusLabel(run.status)}</span>
@@ -386,14 +470,13 @@ export default function LiveTrackingPage() {
           <main className="live-map">
             <LiveTrackingMap
               markers={mapMarkers}
-              needs={needs}
               selectedRunId={selectedRunId}
               onSelectRun={setSelectedRunId}
             />
             <div className="live-map-legend" aria-label="Map legend">
               <span><i className="legend-volunteer" />Volunteer</span>
               <span><i className="legend-pickup" />Collection</span>
-              <span><i className="legend-shelter" />Shelter</span>
+              <span><i className="legend-shelter" />Destination</span>
             </div>
           </main>
 
@@ -401,7 +484,7 @@ export default function LiveTrackingPage() {
             <aside className="live-detail" aria-label="Selected run details">
               <div className="live-detail-header">
                 <div>
-                  <p>RUN-{selectedRun.run_id.slice(0, 4).toUpperCase()}</p>
+                  <p>{runLabel(selectedRun)}</p>
                   <strong>{statusLabel(selectedRun.status)}</strong>
                 </div>
                 <button type="button" onClick={() => setSelectedRunId(null)} aria-label="Close run details">
@@ -409,12 +492,15 @@ export default function LiveTrackingPage() {
                 </button>
               </div>
               <div className="live-detail-profile">
-                <span>{selectedRun.run_id === currentUserRunId ? "YOU" : "BR"}</span>
+                <span>{selectedDriver.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span>
                 <div>
-                  <strong>{selectedRun.run_id === currentUserRunId ? profileName || "You" : "Campaign volunteer"}</strong>
-                  <small>Updated {formatTimestamp(selectedRun.updated_at)}</small>
+                  <strong>{selectedDriver}</strong>
+                  <small>
+                    {selectedRun.location_updated_at
+                      ? `Location shared ${formatTimestamp(selectedRun.location_updated_at)}`
+                      : "Location not shared"}
+                  </small>
                 </div>
-                <Phone className="h-4 w-4" aria-hidden="true" />
               </div>
 
               <div className="live-next-stop">
@@ -437,7 +523,7 @@ export default function LiveTrackingPage() {
               <div className="live-stops">
                 <div className="live-stops-heading">
                   <strong>Stops</strong>
-                  <span>{selectedRun.status === "DELIVERED" ? "Complete" : "Active route"}</span>
+                  <span>{selectedRun.status === "DELIVERED" ? "Complete" : "Campaign route"}</span>
                 </div>
                 {selectedRoute && (
                   <ol>
