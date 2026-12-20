@@ -7,6 +7,7 @@ import math
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -873,13 +874,24 @@ class DispatchService:
         base_url = self.settings.weather_api_base_url
         if not base_url.startswith("https://"):
             return None
-        url = f"{base_url}?latitude={lat}&longitude={lng}&current=temperature_2m"
-        req = urllib.request.Request(url, headers={"Accept": "application/json"})  # noqa: S310
+        url = (
+            f"{base_url}?latitude={lat}&longitude={lng}"
+            "&current=temperature_2m&daily=temperature_2m_min"
+            "&timezone=auto&forecast_days=1"
+        )
+        req = urllib.request.Request(
+            url,
+            headers={"Accept": "application/json", "User-Agent": "BlanketRun/1.0"},
+        )  # noqa: S310
         try:
-            with urllib.request.urlopen(req, timeout=3.0) as resp:  # noqa: S310
+            with urllib.request.urlopen(req, timeout=4.0) as resp:  # noqa: S310
                 if resp.status != 200:
                     return None
                 data = json.loads(resp.read().decode("utf-8"))
+                daily = data.get("daily") or {}
+                mins = daily.get("temperature_2m_min") or []
+                if mins and mins[0] is not None:
+                    return float(mins[0])
                 current = data.get("current") or {}
                 temp = current.get("temperature_2m")
                 return float(temp) if temp is not None else None
@@ -896,6 +908,23 @@ class DispatchService:
             else "open-meteo"
         )
 
+        fetched_temps: dict[tuple[float, float], float | None] = {}
+        if source == "open-meteo":
+            unique_coords = {
+                (round(lat, 2), round(lng, 2))
+                for need in needs
+                if (lat := _opt_float(need.get("lat"))) is not None
+                and (lng := _opt_float(need.get("lng"))) is not None
+            }
+            if unique_coords:
+                with ThreadPoolExecutor(max_workers=min(6, len(unique_coords))) as pool:
+                    futures = {
+                        coord: pool.submit(self._fetch_open_meteo_temp, coord[0], coord[1])
+                        for coord in unique_coords
+                    }
+                    for coord, fut in futures.items():
+                        fetched_temps[coord] = fut.result()
+
         for need in needs:
             if payload.simulated_temp_c is not None:
                 temp_c = payload.simulated_temp_c
@@ -904,19 +933,30 @@ class DispatchService:
             else:
                 lat = _opt_float(need.get("lat"))
                 lng = _opt_float(need.get("lng"))
-                fetched = self._fetch_open_meteo_temp(lat, lng) if lat and lng else None
+                fetched = (
+                    fetched_temps.get((round(lat, 2), round(lng, 2)))
+                    if lat is not None and lng is not None
+                    else None
+                )
                 temp_c = fetched if fetched is not None else float(need.get("min_temp_c", 9.5))
 
             severity = compute_cold_wave_severity(temp_c, self.settings)
-            updated = self.repo.update_shelter_need_metrics(
-                need=need,
-                needed_quantity=int(need["needed_quantity"]),
-                remaining_unclaimed_need=int(need.get("remaining_unclaimed_need", 0)),
-                status=str(need["status"]),
-                min_temp_c=temp_c,
-                severity=severity,
-                expected_version=int(need["version"]),
-            )
+            try:
+                updated = self.repo.update_shelter_need_metrics(
+                    need=need,
+                    needed_quantity=int(need["needed_quantity"]),
+                    remaining_unclaimed_need=int(need.get("remaining_unclaimed_need", 0)),
+                    status=str(need["status"]),
+                    min_temp_c=temp_c,
+                    severity=severity,
+                    expected_version=int(need["version"]),
+                )
+            except ConflictError:
+                logger.warning(
+                    "Skipped shelter need during weather sync due to concurrent update",
+                    extra={"extra_fields": {"need_id": need.get("need_id")}},
+                )
+                continue
             updated_needs.append(self.need_response(updated))
             if severity == "CRITICAL":
                 critical_ids.append(str(updated["need_id"]))
