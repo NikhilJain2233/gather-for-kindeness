@@ -153,6 +153,14 @@ def test_organization_lifecycle_membership_and_isolation(
     assert len(search_status_city.json()["data"]) == 1
     assert search_status_city.json()["data"][0]["organization_id"] == org_b_id
 
+    search_city_only = client.get(
+        "/api/v1/organizations",
+        params={"city": "chicago"},
+    )
+    assert search_city_only.status_code == 200
+    assert len(search_city_only.json()["data"]) == 1
+    assert search_city_only.json()["data"][0]["organization_id"] == org_b_id
+
     # Direct repository check confirms non-existent target user returns 404
     missing_member = client.post(
         f"/api/v1/organizations/{org_a_id}/members",

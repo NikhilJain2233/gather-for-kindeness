@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { fetchMyRuns } from "../../lib/dispatch";
+import { ZariaMark } from "./ZariaLogo";
 
 interface UserProfile {
   full_name?: string | null;
@@ -70,10 +71,10 @@ function Brand() {
   return (
     <span className="app-brand">
       <span className="app-brand-mark" aria-hidden="true">
-        <HeartHandshake className="h-5 w-5" />
+        <ZariaMark className="h-6 w-6" />
       </span>
       <span>
-        <span className="app-brand-name block">Blanket Run</span>
+        <span className="app-brand-name block">Zaria</span>
         <span className="app-brand-caption block">Winter Relief Dispatch</span>
       </span>
     </span>
@@ -349,12 +350,12 @@ export default function AppShell({
     <div className="app-shell">
       <aside className="app-sidebar" aria-label="Sidebar navigation">
         <div>
-          <Link href="/" aria-label="Blanket Run home" className="app-brand">
+          <Link href="/" aria-label="Zaria home" className="app-brand">
             <span className="app-brand-mark" aria-hidden="true">
-              <HeartHandshake className="h-5 w-5" />
+              <ZariaMark className="h-6 w-6" />
             </span>
             <span>
-              <span className="app-brand-name block">Blanket Run</span>
+              <span className="app-brand-name block">Zaria</span>
               <span className="app-brand-caption block">Winter Relief Dispatch</span>
             </span>
           </Link>
@@ -396,9 +397,9 @@ export default function AppShell({
               >
                 <Menu className="h-5 w-5" aria-hidden="true" />
               </button>
-              <Link href="/" className="app-header-brand lg:hidden" aria-label="Blanket Run home">
+              <Link href="/" className="app-header-brand lg:hidden" aria-label="Zaria home">
                 <span className="app-brand-mark" aria-hidden="true">
-                  <HeartHandshake className="h-5 w-5" />
+                  <ZariaMark className="h-6 w-6" />
                 </span>
               </Link>
               <div>
@@ -501,7 +502,7 @@ export default function AppShell({
             aria-label="Mobile navigation"
           >
             <div className="app-mobile-drawer-header">
-              <Link href="/" onClick={() => setMobileOpen(false)} aria-label="Blanket Run home">
+              <Link href="/" onClick={() => setMobileOpen(false)} aria-label="Zaria home">
                 <Brand />
               </Link>
               <button

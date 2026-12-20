@@ -257,6 +257,27 @@ export async function apiJson<T>(path: string, init: RequestInit = {}): Promise<
   return body.data;
 }
 
+export interface PublicDonation {
+  donation_id: string;
+  organization_id: string;
+  title: string;
+  category: string;
+  available_quantity: number;
+  unit: string;
+  pickup_city: string;
+  pickup_state: string;
+  lat: number | null;
+  lng: number | null;
+  warmth_rating: number | null;
+  status: string;
+}
+
+export function fetchPublicDonation(donationId: string) {
+  return apiJson<PublicDonation>(
+    `/v1/donations/${encodeURIComponent(donationId)}`
+  );
+}
+
 export function fetchDispatchMatches(params?: {
   city?: string;
   vehicleType?: VehicleType;
@@ -320,8 +341,43 @@ export function fetchDispatchEvents(limit = 25) {
   return apiJson<DispatchEvent[]>(`/v1/dispatch/events?limit=${limit}`);
 }
 
-export function fetchMyOrganizations() {
-  return apiJson<OrganizationSummary[]>("/v1/organizations?limit=50");
+interface UserOrganizationMembership {
+  organization_id: string;
+  membership_role: string;
+  membership_status: string;
+}
+
+export async function fetchMyOrganizations(): Promise<OrganizationSummary[]> {
+  const memberships = await apiJson<UserOrganizationMembership[]>(
+    "/v1/users/me/organizations"
+  );
+  const activeMemberships = memberships.filter(
+    (membership) => membership.membership_status === "ACTIVE"
+  );
+  if (activeMemberships.length === 0) return [];
+
+  const catalog = await apiJson<OrganizationSummary[]>(
+    "/v1/organizations?limit=100"
+  ).catch(() => [] as OrganizationSummary[]);
+  const byId = new Map(catalog.map((org) => [org.organization_id, org]));
+
+  const resolved = await Promise.all(
+    activeMemberships.map(async (membership): Promise<OrganizationSummary> => {
+      const existing = byId.get(membership.organization_id);
+      if (existing) return existing;
+      try {
+        return await apiJson<OrganizationSummary>(
+          `/v1/organizations/${encodeURIComponent(membership.organization_id)}`
+        );
+      } catch {
+        return {
+          organization_id: membership.organization_id,
+          name: membership.organization_id,
+        };
+      }
+    })
+  );
+  return resolved;
 }
 
 export function fetchOrganizationDonations(organizationId: string) {

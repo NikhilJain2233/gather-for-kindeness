@@ -379,6 +379,17 @@ Resources:
               SSEAlgorithm: AES256
       VersioningConfiguration:
         Status: Enabled
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods:
+              - GET
+              - PUT
+              - HEAD
+            AllowedOrigins: !Ref CorsAllowedOrigins
+            AllowedHeaders:
+              - Content-Type
+              - x-amz-server-side-encryption
+            MaxAge: 3000
 
   MediaAssetsBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -613,10 +624,9 @@ Resources:
           SQS_PROCESSING_QUEUE_URL: !Ref ProcessingQueue
           SNS_ALERTS_TOPIC_ARN: !Ref ColdWaveAlertsTopic
       # Lambda Invocation Permissions:
-      # Each Type: HttpApi event causes AWS SAM (AWS::Serverless-2016-10-31) to
-      # synthesize an AWS::Lambda::Permission resource granting
-      # apigateway.amazonaws.com permission to call lambda:InvokeFunction on this
-      # function, scoped by SourceArn to the specific HttpApi ID, method, and path.
+      # Grouped non-ANY HttpApi proxy events keep the synthesized AWS::Lambda::Permission
+      # resource policy well under AWS Lambda's 20,480-byte hard limit while preserving
+      # per-route CognitoJwtAuthorizer separation and native API Gateway CORS OPTIONS handling.
       Events:
         # Public Health & Auth Endpoints
         HealthCheck:
@@ -625,49 +635,13 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /api/v1/health
             Method: GET
-        AuthRegister:
+        AuthPublicRoutes:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApi
-            Path: /api/v1/auth/register
+            Path: /api/v1/auth/{proxy+}
             Method: POST
-        AuthVerifyEmail:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/auth/verify-email
-            Method: POST
-        AuthResendVerification:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/auth/resend-verification
-            Method: POST
-        AuthLogin:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/auth/login
-            Method: POST
-        AuthRefresh:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/auth/refresh
-            Method: POST
-        AuthForgotPassword:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/auth/forgot-password
-            Method: POST
-        AuthResetPassword:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/auth/reset-password
-            Method: POST
-        # Protected Auth Endpoints (JWT Authorizer)
+        # Protected Auth Endpoints (exact static paths override {proxy+} in HTTP API v2)
         AuthLogout:
           Type: HttpApi
           Properties:
@@ -709,11 +683,19 @@ Resources:
             Method: PATCH
             Auth:
               Authorizer: CognitoJwtAuthorizer
-        ListMyOrganizations:
+        UpdateMyLocation:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApi
-            Path: /api/v1/users/me/organizations
+            Path: /api/v1/users/me/location
+            Method: PUT
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        MyUserGetRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/users/me/{proxy+}
             Method: GET
             Auth:
               Authorizer: CognitoJwtAuthorizer
@@ -752,19 +734,19 @@ Resources:
             Method: PATCH
             Auth:
               Authorizer: CognitoJwtAuthorizer
-        AddOrganizationMember:
+        OrganizationPostSubRoutes:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApi
-            Path: /api/v1/organizations/{organization_id}/members
+            Path: /api/v1/organizations/{organization_id}/{proxy+}
             Method: POST
             Auth:
               Authorizer: CognitoJwtAuthorizer
-        ListOrganizationMembers:
+        OrganizationGetSubRoutes:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApi
-            Path: /api/v1/organizations/{organization_id}/members
+            Path: /api/v1/organizations/{organization_id}/{proxy+}
             Method: GET
             Auth:
               Authorizer: CognitoJwtAuthorizer
@@ -785,22 +767,6 @@ Resources:
             Auth:
               Authorizer: CognitoJwtAuthorizer
         # Sprint 2: Donations
-        CreateDonation:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/organizations/{organization_id}/donations
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        ListOrgDonations:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/organizations/{organization_id}/donations
-            Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
         GetDonation:
           Type: HttpApi
           Properties:
@@ -823,23 +789,7 @@ Resources:
             Method: POST
             Auth:
               Authorizer: CognitoJwtAuthorizer
-        # Sprint 2: Missions
-        CreateMission:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/organizations/{organization_id}/missions
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        ListOrgMissions:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/organizations/{organization_id}/missions
-            Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
+        # Sprint 2 & 3: Missions & Verification
         DiscoverMissions:
           Type: HttpApi
           Properties:
@@ -860,28 +810,20 @@ Resources:
             Method: PATCH
             Auth:
               Authorizer: CognitoJwtAuthorizer
-        PublishMission:
+        MissionPostSubRoutes:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApi
-            Path: /api/v1/missions/{mission_id}/publish
+            Path: /api/v1/missions/{mission_id}/{proxy+}
             Method: POST
             Auth:
               Authorizer: CognitoJwtAuthorizer
-        CancelMission:
+        MissionGetSubRoutes:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApi
-            Path: /api/v1/missions/{mission_id}/cancel
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        JoinMission:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/missions/{mission_id}/join
-            Method: POST
+            Path: /api/v1/missions/{mission_id}/{proxy+}
+            Method: GET
             Auth:
               Authorizer: CognitoJwtAuthorizer
         LeaveMission:
@@ -892,128 +834,24 @@ Resources:
             Method: DELETE
             Auth:
               Authorizer: CognitoJwtAuthorizer
-        ListMyMissions:
+        # Parcels & Nearby Peer Offers
+        ParcelPostRoutes:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApi
-            Path: /api/v1/users/me/missions
+            Path: /api/v1/parcels/{proxy+}
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ParcelGetRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/parcels/{proxy+}
             Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        # Sprint 3: Mission execution and verification
-        StartMissionParticipation:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/missions/{mission_id}/participations/{participation_id}/start
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        SubmitMissionProof:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/missions/{mission_id}/participations/{participation_id}/proof
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        GetMissionProof:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/missions/{mission_id}/participations/{participation_id}/proof
-            Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        ReviewMissionSubmission:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/missions/{mission_id}/participations/{participation_id}/review
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        OrganizationMissionSubmissions:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/organizations/{organization_id}/missions/{mission_id}/submissions
-            Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        MyMissionParticipation:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/missions/{mission_id}/participations/me
-            Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        MyMissionProgress:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/users/me/missions/progress
-            Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        CreateParcel:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/parcels/donations/{donation_id}
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        ListDonationParcels:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/parcels/donations/{donation_id}
-            Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        AssignPickupClaim:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/parcels/claims
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        VerifyParcelPickup:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/parcels/verify-pickup
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        VerifyParcelDelivery:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/parcels/{parcel_id}/verify-delivery
-            Method: POST
             Auth:
               Authorizer: CognitoJwtAuthorizer
         # Dispatch: Winter Blanket Relief & Mid-Route Rerouting
-        CreateShelterNeed:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/organizations/{organization_id}/needs
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        AdjustShelterNeed:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/organizations/{organization_id}/needs/{need_id}
-            Method: PATCH
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
         ListShelterNeeds:
           Type: HttpApi
           Properties:
@@ -1026,68 +864,58 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /api/v1/dispatch/matches
             Method: GET
-        ClaimPoolRun:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/claims
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        VerifyRunPickup:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/runs/{run_id}/verify-pickup
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        RerouteRun:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/runs/{run_id}/reroute
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        VerifyRunDelivery:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/runs/{run_id}/verify-delivery
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        ListMyDispatchRuns:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/runs/me
-            Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        GetDispatchRun:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/runs/{run_id}
-            Method: GET
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        CancelDispatchRun:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/runs/{run_id}/cancel
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
         ListOrgShelterNeeds:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApi
             Path: /api/v1/dispatch/organizations/{organization_id}/needs
             Method: GET
+        ListDispatchEvents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/events
+            Method: GET
+        DispatchProtectedPostRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/{proxy+}
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        AdjustShelterNeed:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/organizations/{organization_id}/needs/{need_id}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DispatchRunGetRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{proxy+}
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DispatchRunPutRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{proxy+}
+            Method: PUT
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DispatchRunDeleteRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{proxy+}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
         ListOrgIncomingRuns:
           Type: HttpApi
           Properties:
@@ -1096,28 +924,6 @@ Resources:
             Method: GET
             Auth:
               Authorizer: CognitoJwtAuthorizer
-        PresignProofUpload:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/proofs/presign
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        SyncWeatherPriority:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/weather/sync
-            Method: POST
-            Auth:
-              Authorizer: CognitoJwtAuthorizer
-        ListDispatchEvents:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref HttpApi
-            Path: /api/v1/dispatch/events
-            Method: GET
 
   # ==========================================================================
   # 8. Async SQS Notifications Worker & EventBridge Weather Sync Scheduler

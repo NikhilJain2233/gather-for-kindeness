@@ -16,6 +16,7 @@ from app.db.dynamodb import (
     extract_transaction_cancellation_reasons,
     get_dynamodb_clients,
     is_conditional_check_failed,
+    normalize_dynamodb_value,
     serialize_item,
     serialize_value,
 )
@@ -417,7 +418,7 @@ class UsersRepository:
             "ReturnValues": "ALL_NEW",
         }
         if expr_values:
-            update_kwargs["ExpressionAttributeValues"] = expr_values
+            update_kwargs["ExpressionAttributeValues"] = normalize_dynamodb_value(expr_values)
 
         try:
             resp = self.profiles_table.update_item(**update_kwargs)

@@ -1,16 +1,17 @@
 import Link from "next/link";
 import { ArrowDownRight, ArrowRight, HeartHandshake, MapPin, PackageCheck, Sparkles } from "lucide-react";
+import { ZariaMark } from "./components/ZariaLogo";
 
 export default function Home() {
   return (
     <main className="auth-page overflow-hidden">
       <nav className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-4 sm:gap-4 sm:px-8 sm:py-5">
-        <Link href="/" className="flex shrink-0 items-center gap-2.5 sm:gap-3" aria-label="Blanket Run home">
+        <Link href="/" className="flex shrink-0 items-center gap-2.5 sm:gap-3" aria-label="Zaria home">
           <span className="grid h-9 w-9 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)] sm:h-10 sm:w-10">
-            <HeartHandshake className="h-5 w-5" />
+            <ZariaMark className="h-6 w-6 sm:h-7 sm:w-7" />
           </span>
           <span className="whitespace-nowrap">
-            <span className="block text-sm font-extrabold leading-tight sm:text-base">Blanket Run</span>
+            <span className="block text-sm font-extrabold leading-tight sm:text-base">Zaria</span>
             <span className="hidden text-xs text-[var(--muted)] sm:block">Neighbors helping neighbors</span>
           </span>
         </Link>

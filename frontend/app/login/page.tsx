@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowRight, Eye, EyeOff, HeartHandshake, PackageCheck, Sparkles } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, PackageCheck, Sparkles } from "lucide-react";
+import { apiFetch } from "../../lib/api";
+import GoogleSignInButton from "../components/GoogleSignInButton";
+import { ZariaMark } from "../components/ZariaLogo";
 
 export default function Login() {
   const router = useRouter();
@@ -17,7 +20,7 @@ export default function Login() {
     setLoading(true);
     const form = new FormData(event.currentTarget);
     try {
-      const response = await fetch("/api/v1/auth/login", {
+      const response = await apiFetch("/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -44,9 +47,9 @@ export default function Login() {
       {/* Left Hero Panel */}
       <section className="order-2 mx-auto flex w-full max-w-xl flex-col justify-center py-6 lg:order-1 lg:min-h-[680px] lg:py-12 lg:pr-12">
         <Link href="/" className="mb-12 inline-flex w-fit items-center gap-3">
-          <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]"><HeartHandshake className="h-5 w-5" /></span>
+          <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]"><ZariaMark className="h-7 w-7" /></span>
           <span>
-            <span className="block text-sm font-extrabold">Blanket Run</span>
+            <span className="block text-sm font-extrabold">Zaria</span>
             <span className="block text-xs text-[var(--muted)]">Neighbors helping neighbors</span>
           </span>
         </Link>
@@ -77,10 +80,20 @@ export default function Login() {
           <form className="auth-card p-6 sm:p-8" onSubmit={submit}>
             <h2 className="text-2xl font-bold">Sign in</h2>
             <p className="mt-1 text-sm text-[var(--muted)]">
-              Sign in to continue your active missions and earn XP.
+              Sign in to coordinate pickups, shelters, and active deliveries.
             </p>
 
-            <label className="mt-6 block text-xs font-bold text-[var(--muted)]">
+            <div className="mt-6">
+              <GoogleSignInButton label="Continue with Google" onError={setError} />
+            </div>
+
+            <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+              <span className="h-px flex-1 bg-[var(--line)]" />
+              <span>or with email</span>
+              <span className="h-px flex-1 bg-[var(--line)]" />
+            </div>
+
+            <label className="block text-xs font-bold text-[var(--muted)]">
               Email
               <input
                 name="email"
@@ -125,7 +138,7 @@ export default function Login() {
             </button>
 
             <p className="mt-5 text-center text-sm text-[var(--muted)]">
-              New to Blanket Run?{" "}
+              New to Zaria?{" "}
               <Link href="/register" className="auth-link font-bold">
                 Create an account
               </Link>

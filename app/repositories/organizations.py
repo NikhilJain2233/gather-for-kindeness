@@ -270,12 +270,21 @@ class OrganizationsRepository:
                 key_expr = key_expr & Key("GSI1SK").begins_with(
                     name_prefix.strip().lower()
                 )
+            query_limit = max(limit, 100) if city else limit
             resp = self.orgs_table.query(
                 IndexName="GSI1",
                 KeyConditionExpression=key_expr,
-                Limit=limit,
+                Limit=query_limit,
             )
-            return resp.get("Items", [])
+            items = resp.get("Items", [])
+            if city:
+                city_lower = city.strip().lower()
+                items = [
+                    item
+                    for item in items
+                    if str(item.get("city") or "").strip().lower() == city_lower
+                ]
+            return items[:limit]
         except ClientError as exc:
             logger.error(
                 "DynamoDB find_organizations failed",

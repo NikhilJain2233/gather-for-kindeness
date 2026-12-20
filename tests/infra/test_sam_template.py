@@ -159,21 +159,42 @@ def test_api_gateway_jwt_authorizer_access_logs_and_cors() -> None:
     assert "*" not in str(tpl["Parameters"]["CorsAllowedOrigins"]["Default"])
 
     events = tpl["Resources"]["ApiFunction"]["Properties"]["Events"]
+    assert len(events) <= 45, (
+        "Keep HttpApi events grouped under 45 routes so Lambda's 20KB policy limit is respected"
+    )
     protected_event_names = [
         "AuthLogout",
         "AuthRevoke",
         "CreateUserProfile",
         "GetMyProfile",
         "UpdateMyProfile",
-        "ListMyOrganizations",
+        "UpdateMyLocation",
+        "MyUserGetRoutes",
         "CreateOrganization",
         "UpdateOrganization",
-        "AddOrganizationMember",
-        "ListOrganizationMembers",
+        "OrganizationPostSubRoutes",
+        "OrganizationGetSubRoutes",
+        "UpdateOrganizationMember",
+        "DeleteOrganizationMember",
+        "UpdateDonation",
+        "CancelDonation",
+        "UpdateMission",
+        "MissionPostSubRoutes",
+        "MissionGetSubRoutes",
+        "LeaveMission",
+        "ParcelPostRoutes",
+        "ParcelGetRoutes",
+        "DispatchProtectedPostRoutes",
+        "AdjustShelterNeed",
+        "DispatchRunGetRoutes",
+        "DispatchRunPutRoutes",
+        "DispatchRunDeleteRoutes",
+        "ListOrgIncomingRuns",
     ]
     for event_name in protected_event_names:
         props = events[event_name]["Properties"]
         assert props["Auth"]["Authorizer"] == "CognitoJwtAuthorizer"
+        assert props["Method"] != "ANY"
 
 
 @pytest.mark.infra
@@ -206,6 +227,9 @@ def test_s3_bucket_blocks_all_public_access_and_encrypts() -> None:
     assert pab["IgnorePublicAcls"] is True
     assert pab["RestrictPublicBuckets"] is True
     assert props["VersioningConfiguration"]["Status"] == "Enabled"
+    cors_rules = props["CorsConfiguration"]["CorsRules"]
+    assert len(cors_rules) == 1
+    assert "PUT" in cors_rules[0]["AllowedMethods"]
     sse = props["BucketEncryption"]["ServerSideEncryptionConfiguration"]
     assert sse[0]["ServerSideEncryptionByDefault"]["SSEAlgorithm"] == "AES256"
 

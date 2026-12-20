@@ -1,10 +1,10 @@
 """Central environment-based configuration for Blanket Run."""
 
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     docs_enabled: bool | None = None
 
     # CORS configuration
-    cors_origins: list[str] = Field(
+    cors_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://localhost:8000"]
     )
 
@@ -39,9 +39,9 @@ class Settings(BaseSettings):
     cognito_user_pool_id: str = ""
     cognito_client_id: str = ""
     cognito_client_secret: str | None = None
-    cognito_allowed_token_uses: list[Literal["access", "id"]] = Field(
-        default_factory=lambda: ["access"]
-    )
+    cognito_allowed_token_uses: Annotated[
+        list[Literal["access", "id"]], NoDecode
+    ] = Field(default_factory=lambda: ["access"])
     cognito_jwks_cache_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
     cognito_jwt_leeway_seconds: int = Field(default=30, ge=0, le=300)
 
@@ -60,7 +60,7 @@ class Settings(BaseSettings):
     )
 
     # Avatar validation
-    avatar_allowed_hosts: list[str] = Field(
+    avatar_allowed_hosts: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["cdn.blanketrun.org", "s3.amazonaws.com"]
     )
 
@@ -90,7 +90,12 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("cors_origins", "avatar_allowed_hosts", mode="before")
+    @field_validator(
+        "cors_origins",
+        "avatar_allowed_hosts",
+        "cognito_allowed_token_uses",
+        mode="before",
+    )
     @classmethod
     def _parse_str_list(cls, value: list[str] | str) -> list[str]:
         if isinstance(value, str):

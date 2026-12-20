@@ -15,8 +15,8 @@ const spaceGrotesk = Space_Grotesk({
 });
 
 export const metadata: Metadata = {
-  title: "Blanket Run | Winter Relief Dispatch",
-  description: "Coordinate winter relief donations, pickups, and shelter deliveries.",
+  title: "Zaria | Winter Relief Dispatch",
+  description: "Coordinate winter relief donations, pickups, and shelter deliveries with Zaria.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
