@@ -23,7 +23,7 @@ export default function Home() {
       </nav>
 
       <section className="mx-auto grid min-h-[min(720px,calc(100vh-80px))] max-w-7xl items-center gap-5 px-4 pb-8 pt-2 sm:gap-10 sm:px-8 sm:pb-12 sm:pt-6 lg:grid-cols-[0.92fr_1.08fr] lg:gap-14 lg:pb-20">
-        <div className="relative z-10 order-2 py-4 sm:py-8 lg:order-1 lg:py-0">
+        <div className="relative z-10 order-1 py-4 sm:py-8 lg:py-0">
           <p className="inline-flex items-center gap-2 rounded-full bg-[var(--surface-raised)] px-3 py-1.5 text-xs font-bold text-[var(--lime)]">
             <Sparkles className="h-3.5 w-3.5" /> Warmth travels farther together
           </p>
@@ -33,11 +33,13 @@ export default function Home() {
           <p className="mt-4 max-w-lg text-sm leading-6 text-[var(--muted)] sm:mt-5 sm:text-lg sm:leading-7">
             Give winter essentials. Help deliver them to neighbors who need warmth.
           </p>
-          <div className="mt-6 flex flex-col gap-3 sm:mt-8 sm:flex-row">
-            <Link href="/register" className="auth-button-primary min-h-12 px-6">
-              Join the community <ArrowRight className="h-4 w-4" />
+          <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2">
+            <Link href="/explore" className="auth-button-primary min-h-12 px-5">
+              Explore Live Relief Map <MapPin className="h-4 w-4" />
             </Link>
-            <Link href="/login" className="auth-button-secondary hidden min-h-12 px-6 sm:inline-flex">I already have an account</Link>
+            <Link href="/dispatch" className="auth-button-secondary min-h-12 px-5">
+              Live Dispatch Board <ArrowRight className="h-4 w-4" />
+            </Link>
           </div>
           <div className="mt-8 hidden flex-wrap gap-x-6 gap-y-3 border-t border-[var(--line)] pt-5 text-sm font-semibold text-[var(--muted)] sm:flex">
             <span className="inline-flex items-center gap-2"><PackageCheck className="h-4 w-4 text-[var(--lime)]" /> Careful handoffs</span>
@@ -45,7 +47,7 @@ export default function Home() {
           </div>
         </div>
 
-        <div role="img" aria-label="A blanket parcel ready to travel to a neighbor" className="relative order-1 grid min-h-[250px] place-items-center overflow-hidden rounded-[28px] border border-[var(--line)] bg-[var(--surface)] sm:min-h-[470px] lg:order-2 lg:min-h-[580px]">
+        <div role="img" aria-label="A blanket parcel ready to travel to a neighbor" className="relative order-2 grid min-h-[250px] place-items-center overflow-hidden rounded-[28px] border border-[var(--line)] bg-[var(--surface)] sm:min-h-[470px] lg:min-h-[580px]">
           <div className="absolute left-[12%] top-[15%] rotate-[-12deg] text-[var(--pink)]"><Sparkles className="h-8 w-8" /></div>
           <div className="absolute right-[13%] top-[24%] rotate-12 text-[var(--sky)]"><Sparkles className="h-6 w-6" /></div>
           <div className="absolute bottom-[22%] left-[18%] rotate-[-18deg] text-[var(--yellow)]"><Sparkles className="h-5 w-5" /></div>
@@ -64,6 +66,21 @@ export default function Home() {
             </div>
             <ArrowDownRight className="h-7 w-7 shrink-0 text-[var(--lime)]" />
           </div>
+        </div>
+      </section>
+
+      <section
+        aria-label="AWS architecture"
+        className="mx-auto mb-8 max-w-7xl px-4 sm:px-8"
+      >
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:flex sm:items-center sm:justify-between sm:gap-6 sm:p-5">
+          <div className="sm:max-w-xs">
+            <p className="text-sm font-extrabold text-[var(--cream)]">Powered by AWS</p>
+            <p className="mt-1 text-xs text-[var(--muted)]">Winter relief dispatch · ap-south-1</p>
+          </div>
+          <p className="mt-3 text-xs leading-6 text-[var(--muted)] sm:mt-0 sm:text-right">
+            Amplify · API Gateway · Cognito · Lambda · DynamoDB TransactWriteItems · S3 · SQS/SNS · EventBridge
+          </p>
         </div>
       </section>
     </main>

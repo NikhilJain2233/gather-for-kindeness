@@ -20,6 +20,7 @@ from app.schemas.dispatch import (
     DispatchMatchResponse,
     DispatchRouteResponse,
     DispatchRunResponse,
+    DispatchTrackingMemberResponse,
     PresignProofRequest,
     PresignProofResponse,
     RunCancelRequest,
@@ -35,6 +36,7 @@ from app.schemas.dispatch import (
     WeatherSyncRequest,
     WeatherSyncResponse,
 )
+from app.schemas.location import LocationUpdateRequest
 from app.services.dispatch_service import DispatchService
 
 router = APIRouter(prefix="/dispatch", tags=["Dispatch"])
@@ -59,6 +61,55 @@ async def create_shelter_need(
     require_org_manager(organization_id, user)
     data = service.create_shelter_need(organization_id, user.user_id, payload)
     return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
+
+
+@router.get(
+    "/runs/{run_id}/tracking",
+    response_model=APIResponse[list[DispatchTrackingMemberResponse]],
+    summary="List opt-in live locations for volunteers in the same active campaign",
+)
+async def get_dispatch_tracking_group(
+    run_id: Annotated[str, Path(min_length=1)],
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    service: Annotated[DispatchService, Depends(get_dispatch_service)],
+) -> APIResponse[list[DispatchTrackingMemberResponse]]:
+    data = service.get_tracking_group(run_id, user.user_id)
+    return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
+
+
+@router.put(
+    "/runs/{run_id}/location",
+    response_model=APIResponse[DispatchRunResponse],
+    summary="Opt in and update the assigned volunteer's live run location",
+)
+async def share_dispatch_run_location(
+    run_id: Annotated[str, Path(min_length=1)],
+    payload: LocationUpdateRequest,
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    service: Annotated[DispatchService, Depends(get_dispatch_service)],
+) -> APIResponse[DispatchRunResponse]:
+    data = service.update_shared_location(
+        run_id, user.user_id, payload.latitude, payload.longitude
+    )
+    return APIResponse(success=True, data=data, request_id=request_id_ctx.get())
+
+
+@router.delete(
+    "/runs/{run_id}/location",
+    response_model=APIResponse[dict[str, bool]],
+    summary="Opt out and remove the assigned volunteer's shared live location",
+)
+async def stop_sharing_dispatch_run_location(
+    run_id: Annotated[str, Path(min_length=1)],
+    user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
+    service: Annotated[DispatchService, Depends(get_dispatch_service)],
+) -> APIResponse[dict[str, bool]]:
+    service.delete_shared_location(run_id, user.user_id)
+    return APIResponse(
+        success=True,
+        data={"location_removed": True},
+        request_id=request_id_ctx.get(),
+    )
 
 
 @router.patch(

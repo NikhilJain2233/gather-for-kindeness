@@ -187,6 +187,8 @@ def test_api_gateway_jwt_authorizer_access_logs_and_cors() -> None:
         "DispatchProtectedPostRoutes",
         "AdjustShelterNeed",
         "DispatchRunGetRoutes",
+        "DispatchRunPutRoutes",
+        "DispatchRunDeleteRoutes",
         "ListOrgIncomingRuns",
     ]
     for event_name in protected_event_names:

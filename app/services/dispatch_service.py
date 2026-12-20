@@ -7,6 +7,7 @@ import math
 import urllib.error
 import urllib.request
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from botocore.exceptions import ClientError
@@ -33,6 +34,7 @@ from app.schemas.dispatch import (
     DispatchRoutePointResponse,
     DispatchRouteResponse,
     DispatchRunResponse,
+    DispatchTrackingMemberResponse,
     PresignProofRequest,
     PresignProofResponse,
     RunCancelRequest,
@@ -622,7 +624,7 @@ class DispatchService:
         if run is None:
             raise NotFoundError("Dispatch run not found.")
         if str(run["volunteer_id"]) != user_id:
-            raise ForbiddenError("Only the assigned volunteer can view route locations.")
+            self._require_tracking_group_access(run, user_id)
 
         donation = self.donations.get_by_id(str(run["donation_id"]))
         if donation is None:
@@ -659,6 +661,85 @@ class DispatchService:
                 point(previous, "shelter_name", "city") if previous else None
             ),
         )
+
+    def _require_tracking_group_access(
+        self, run: dict[str, Any], user_id: str
+    ) -> None:
+        if run.get("status") not in {"IN_TRANSIT", "REROUTE_NEEDED"}:
+            raise ForbiddenError("Route locations are only shared for active runs.")
+        own_runs = self.repo.list_runs_for_volunteer(user_id)
+        if not any(
+            candidate.get("status") in {"IN_TRANSIT", "REROUTE_NEEDED"}
+            and candidate.get("donation_id") == run.get("donation_id")
+            and candidate.get("shelter_need_id") == run.get("shelter_need_id")
+            for candidate in own_runs
+        ):
+            raise ForbiddenError("You are not part of this active campaign group.")
+
+    def get_tracking_group(
+        self, run_id: str, user_id: str
+    ) -> list[DispatchTrackingMemberResponse]:
+        run = self.repo.get_run(run_id)
+        if run is None:
+            raise NotFoundError("Dispatch run not found.")
+        self._require_tracking_group_access(run, user_id)
+
+        group_runs = self.repo.list_active_runs_for_campaign(
+            str(run["shelter_need_id"]), str(run["donation_id"])
+        )
+        now = datetime.now(UTC)
+        members: list[DispatchTrackingMemberResponse] = []
+        for member in group_runs:
+            shared_location = member.get("shared_location") or {}
+            updated_at = shared_location.get("updated_at")
+            if updated_at:
+                try:
+                    location_age = now - datetime.fromisoformat(str(updated_at))
+                    if location_age.total_seconds() > 120:
+                        shared_location = {}
+                except ValueError:
+                    shared_location = {}
+            members.append(
+                DispatchTrackingMemberResponse(
+                    run_id=str(member["run_id"]),
+                    shelter_name=str(member["shelter_name"]),
+                    status=str(member["status"]),
+                    vehicle_type=str(member["vehicle_type"]),
+                    claimed_quantity=int(member["claimed_quantity"]),
+                    surplus_quantity=int(member.get("surplus_quantity", 0)),
+                    suggested_reroute_need_id=member.get("suggested_reroute_need_id"),
+                    rerouted_from_need_id=member.get("rerouted_from_need_id"),
+                    distance_km=_opt_float(member.get("distance_km")),
+                    version=int(member.get("version", 1)),
+                    created_at=str(member["created_at"]),
+                    updated_at=str(member["updated_at"]),
+                    location_latitude=_opt_float(shared_location.get("latitude")),
+                    location_longitude=_opt_float(shared_location.get("longitude")),
+                    location_updated_at=shared_location.get("updated_at"),
+                )
+            )
+        return members
+
+    def update_shared_location(
+        self, run_id: str, user_id: str, latitude: float, longitude: float
+    ) -> DispatchRunResponse:
+        run = self.repo.get_run(run_id)
+        if run is None:
+            raise NotFoundError("Dispatch run not found.")
+        if str(run["volunteer_id"]) != user_id:
+            raise ForbiddenError("Only the assigned volunteer can share location.")
+        updated = self.repo.update_run_location(
+            run_id, user_id, latitude, longitude
+        )
+        return self.run_response(updated)
+
+    def delete_shared_location(self, run_id: str, user_id: str) -> None:
+        run = self.repo.get_run(run_id)
+        if run is None:
+            raise NotFoundError("Dispatch run not found.")
+        if str(run["volunteer_id"]) != user_id:
+            raise ForbiddenError("Only the assigned volunteer can stop sharing location.")
+        self.repo.delete_run_location(run_id, user_id)
 
     def cancel_run(
         self,

@@ -900,6 +900,22 @@ Resources:
             Method: GET
             Auth:
               Authorizer: CognitoJwtAuthorizer
+        DispatchRunPutRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{proxy+}
+            Method: PUT
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DispatchRunDeleteRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/dispatch/runs/{proxy+}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
         ListOrgIncomingRuns:
           Type: HttpApi
           Properties:

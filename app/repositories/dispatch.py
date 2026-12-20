@@ -325,6 +325,93 @@ class DispatchRepository:
                 default_message="Failed to list runs for shelter need.",
             ) from exc
 
+    def list_active_runs_for_campaign(
+        self, need_id: str, donation_id: str
+    ) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        query: dict[str, Any] = {
+            "IndexName": "GSI2",
+            "KeyConditionExpression": Key("GSI2PK").eq(f"SHELTER_NEED#{need_id}"),
+        }
+        try:
+            while True:
+                response = self.table.query(**query)
+                items.extend(response.get("Items", []))
+                last_key = response.get("LastEvaluatedKey")
+                if not last_key:
+                    break
+                query["ExclusiveStartKey"] = last_key
+            return [
+                item
+                for item in items
+                if item.get("donation_id") == donation_id
+                and item.get("status") in {"IN_TRANSIT", "REROUTE_NEEDED"}
+            ]
+        except ClientError as exc:
+            raise translate_dynamodb_error(
+                exc,
+                operation="list_active_runs_for_campaign",
+                default_message="Failed to list active campaign runs.",
+            ) from exc
+
+    def update_run_location(
+        self, run_id: str, volunteer_id: str, latitude: float, longitude: float
+    ) -> dict[str, Any]:
+        now = utc_now()
+        try:
+            response = self.table.update_item(
+                Key={"PK": f"RUN#{run_id}", "SK": "METADATA"},
+                UpdateExpression="SET shared_location = :location",
+                ConditionExpression=(
+                    "volunteer_id = :volunteer AND "
+                    "#status IN (:in_transit, :reroute)"
+                ),
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":location": normalize_dynamodb_value(
+                        {
+                            "latitude": latitude,
+                            "longitude": longitude,
+                            "updated_at": now,
+                        }
+                    ),
+                    ":volunteer": volunteer_id,
+                    ":in_transit": "IN_TRANSIT",
+                    ":reroute": "REROUTE_NEEDED",
+                },
+                ReturnValues="ALL_NEW",
+            )
+            return response["Attributes"]
+        except ClientError as exc:
+            if is_conditional_check_failed(exc):
+                raise ForbiddenError(
+                    "Only the assigned volunteer can share location for an active run."
+                ) from exc
+            raise translate_dynamodb_error(
+                exc,
+                operation="update_run_location",
+                default_message="Failed to update shared run location.",
+            ) from exc
+
+    def delete_run_location(self, run_id: str, volunteer_id: str) -> None:
+        try:
+            self.table.update_item(
+                Key={"PK": f"RUN#{run_id}", "SK": "METADATA"},
+                UpdateExpression="REMOVE shared_location",
+                ConditionExpression="volunteer_id = :volunteer",
+                ExpressionAttributeValues={":volunteer": volunteer_id},
+            )
+        except ClientError as exc:
+            if is_conditional_check_failed(exc):
+                raise ForbiddenError(
+                    "Only the assigned volunteer can stop sharing location."
+                ) from exc
+            raise translate_dynamodb_error(
+                exc,
+                operation="delete_run_location",
+                default_message="Failed to remove shared run location.",
+            ) from exc
+
     def list_recent_events(self, limit: int = 50) -> list[dict[str, Any]]:
         try:
             resp = self.table.query(
@@ -933,6 +1020,7 @@ class DispatchRepository:
                                 " inspection_notes = :notes, discrepancy_reason = :reason,"
                                 " received_by = :receiver, delivered_at = :now,"
                                 " version = version + :one, updated_at = :now"
+                                " REMOVE shared_location"
                             ),
                             "ConditionExpression": "attribute_not_exists(delivered_at)",
                             "ExpressionAttributeNames": {"#status": "status"},
@@ -1068,6 +1156,7 @@ class DispatchRepository:
                                 "SET #status = :cancelled, GSI2SK = :gsi2sk,"
                                 " cancel_reason = :reason, surplus_quantity = :zero,"
                                 " version = version + :one, updated_at = :now"
+                                " REMOVE shared_location"
                             ),
                             "ConditionExpression": (
                                 "attribute_not_exists(delivered_at)"

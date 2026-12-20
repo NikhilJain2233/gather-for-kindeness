@@ -73,6 +73,26 @@ export interface DispatchRun {
   delivered_at: string | null;
 }
 
+export type DispatchTrackingMember = Pick<
+  DispatchRun,
+  | "run_id"
+  | "shelter_name"
+  | "status"
+  | "vehicle_type"
+  | "claimed_quantity"
+  | "surplus_quantity"
+  | "suggested_reroute_need_id"
+  | "rerouted_from_need_id"
+  | "distance_km"
+  | "version"
+  | "created_at"
+  | "updated_at"
+> & {
+  location_latitude: number | null;
+  location_longitude: number | null;
+  location_updated_at: string | null;
+};
+
 export interface DispatchRoutePoint {
   label: string;
   city: string;
@@ -156,6 +176,65 @@ export interface OrganizationSummary {
   organization_type?: string;
 }
 
+export type DonationCategory =
+  | "FOOD"
+  | "CLOTHING"
+  | "BOOKS"
+  | "MEDICINE"
+  | "HYGIENE"
+  | "HOUSEHOLD"
+  | "OTHER";
+
+export type ParcelItemType = "BLANKET" | "JACKET";
+
+export interface OrganizationDonation {
+  donation_id: string;
+  organization_id: string;
+  title: string;
+  description: string | null;
+  category: DonationCategory;
+  quantity: number;
+  item_type: string | null;
+  committed_quantity: number | null;
+  collected_quantity: number;
+  remaining_quantity: number | null;
+  unit: string;
+  available_quantity: number;
+  reserved_quantity: number;
+  status: string;
+  version: number;
+  pickup_city: string;
+  pickup_state: string;
+  pickup_instructions: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DonationParcel {
+  parcel_id: string;
+  donation_id: string;
+  item_type: ParcelItemType;
+  committed_quantity: number;
+  status: string;
+}
+
+export interface CreatedDonationParcel extends DonationParcel {
+  qr_token: string;
+}
+
+export interface CreateDonationPayload {
+  title: string;
+  description?: string;
+  category: DonationCategory;
+  quantity: number;
+  item_type?: string;
+  committed_quantity?: number;
+  unit: string;
+  pickup_city: string;
+  pickup_state: string;
+  pickup_instructions?: string;
+}
+
 interface ApiEnvelope<T> {
   success: boolean;
   data: T;
@@ -214,12 +293,71 @@ export function fetchDispatchRoute(runId: string) {
   );
 }
 
+export function fetchDispatchTrackingGroup(runId: string) {
+  return apiJson<DispatchTrackingMember[]>(
+    `/v1/dispatch/runs/${encodeURIComponent(runId)}/tracking`
+  );
+}
+
+export function shareDispatchLocation(
+  runId: string,
+  location: { latitude: number; longitude: number }
+) {
+  return apiJson<DispatchRun>(
+    `/v1/dispatch/runs/${encodeURIComponent(runId)}/location`,
+    { method: "PUT", body: JSON.stringify(location) }
+  );
+}
+
+export function stopSharingDispatchLocation(runId: string) {
+  return apiJson<{ location_removed: boolean }>(
+    `/v1/dispatch/runs/${encodeURIComponent(runId)}/location`,
+    { method: "DELETE" }
+  );
+}
+
 export function fetchDispatchEvents(limit = 25) {
   return apiJson<DispatchEvent[]>(`/v1/dispatch/events?limit=${limit}`);
 }
 
 export function fetchMyOrganizations() {
   return apiJson<OrganizationSummary[]>("/v1/organizations?limit=50");
+}
+
+export function fetchOrganizationDonations(organizationId: string) {
+  return apiJson<OrganizationDonation[]>(
+    `/v1/organizations/${encodeURIComponent(organizationId)}/donations?limit=50`
+  );
+}
+
+export function fetchDonationParcels(donationId: string) {
+  return apiJson<DonationParcel[]>(
+    `/v1/parcels/donations/${encodeURIComponent(donationId)}`
+  );
+}
+
+export function createOrganizationDonation(
+  organizationId: string,
+  payload: CreateDonationPayload
+) {
+  return apiJson<OrganizationDonation>(
+    `/v1/organizations/${encodeURIComponent(organizationId)}/donations`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+}
+
+export function createDonationParcel(
+  donationId: string,
+  payload: {
+    committed_quantity: number;
+    item_type: ParcelItemType;
+    size?: string;
+  }
+) {
+  return apiJson<CreatedDonationParcel>(
+    `/v1/parcels/donations/${encodeURIComponent(donationId)}`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
 }
 
 export function fetchOrgNeeds(organizationId: string) {

@@ -122,6 +122,7 @@ export default function Dashboard() {
   const [runs, setRuns] = useState<DispatchRun[]>([]);
   const [participations, setParticipations] = useState<MissionParticipation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [accessChecked, setAccessChecked] = useState(false);
   const [matchesUnavailable, setMatchesUnavailable] = useState(false);
   const [activityUnavailable, setActivityUnavailable] = useState(false);
   const [runsUnavailable, setRunsUnavailable] = useState(false);
@@ -134,6 +135,9 @@ export default function Dashboard() {
       router.replace("/login");
       return;
     }
+    // Reveal the dashboard only after the client-side auth check succeeds.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAccessChecked(true);
 
     let cancelled = false;
     async function loadDashboard() {
@@ -193,8 +197,19 @@ export default function Dashboard() {
   ).length;
   const awaitingReviewCount = participations.filter((item) => item.status === "SUBMITTED").length;
 
+  if (!accessChecked) {
+    return (
+      <main className="dashboard-guard" role="status" aria-label="Loading dashboard">
+        <div className="dashboard-guard-card">
+          <span className="dashboard-guard-indicator" aria-hidden="true" />
+          <p>Opening your dashboard…</p>
+        </div>
+      </main>
+    );
+  }
+
   return (
-    <AppShell theme="dark" layout="dashboard" onSearch={setSearchQuery}>
+    <AppShell onSearch={setSearchQuery}>
       <div className="dashboard-content space-y-6 sm:space-y-7">
         <section className="dashboard-heading-row">
           <div>

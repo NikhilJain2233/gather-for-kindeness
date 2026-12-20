@@ -128,6 +128,24 @@ class DispatchRunResponse(BaseModel):
     delivered_at: str | None = None
 
 
+class DispatchTrackingMemberResponse(BaseModel):
+    run_id: str
+    shelter_name: str
+    status: str
+    vehicle_type: str
+    claimed_quantity: int
+    surplus_quantity: int
+    suggested_reroute_need_id: str | None = None
+    rerouted_from_need_id: str | None = None
+    distance_km: float | None = None
+    version: int
+    created_at: str
+    updated_at: str
+    location_latitude: float | None = None
+    location_longitude: float | None = None
+    location_updated_at: str | None = None
+
+
 class DispatchRoutePointResponse(BaseModel):
     label: str
     city: str

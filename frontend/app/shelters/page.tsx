@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { CloudSnow, Plus, RefreshCw } from "lucide-react";
 import AppShell from "../components/AppShell";
@@ -41,49 +42,27 @@ export default function SheltersPage() {
   const [adjustQty, setAdjustQty] = useState<number>(10);
   const [adjustReason, setAdjustReason] = useState("");
 
-  const fetchShelterSnapshot = useCallback(async () => {
-    const needsRes = await fetchShelterNeeds({ status: "OPEN", limit: 50 });
-    const token =
-      typeof window !== "undefined" ? localStorage.getItem("blanket-run-token") : null;
-    if (!token) {
-      return {
-        needsRes,
-        myOrgs: [] as OrganizationSummary[],
-        orgId: "",
-        oNeeds: [] as ShelterNeed[],
-        oRuns: [] as DispatchRun[],
-      };
-    }
-    const myOrgs = await fetchMyOrganizations();
-    const orgId = selectedOrgId || myOrgs[0]?.organization_id || "";
-    if (!orgId) {
-      return {
-        needsRes,
-        myOrgs,
-        orgId: "",
-        oNeeds: [] as ShelterNeed[],
-        oRuns: [] as DispatchRun[],
-      };
-    }
-    const [oNeeds, oRuns] = await Promise.all([
-      fetchOrgNeeds(orgId),
-      fetchOrgIncomingRuns(orgId),
-    ]);
-    return { needsRes, myOrgs, orgId, oNeeds, oRuns };
-  }, [selectedOrgId]);
-
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const snap = await fetchShelterSnapshot();
-      setPublicNeeds(snap.needsRes);
-      if (snap.myOrgs.length > 0 || snap.orgId) {
-        setOrgs(snap.myOrgs);
-        if (snap.orgId) {
-          setSelectedOrgId(snap.orgId);
-          setOrgNeeds(snap.oNeeds);
-          setIncomingRuns(snap.oRuns);
+      const needsRes = await fetchShelterNeeds({ status: "OPEN", limit: 50 });
+      setPublicNeeds(needsRes);
+
+      const token =
+        typeof window !== "undefined" ? localStorage.getItem("blanket-run-token") : null;
+      if (token) {
+        const myOrgs = await fetchMyOrganizations();
+        setOrgs(myOrgs);
+        const orgId = selectedOrgId || myOrgs[0]?.organization_id || "";
+        if (orgId) {
+          setSelectedOrgId(orgId);
+          const [oNeeds, oRuns] = await Promise.all([
+            fetchOrgNeeds(orgId),
+            fetchOrgIncomingRuns(orgId),
+          ]);
+          setOrgNeeds(oNeeds);
+          setIncomingRuns(oRuns);
         }
       }
     } catch (err) {
@@ -91,36 +70,13 @@ export default function SheltersPage() {
     } finally {
       setLoading(false);
     }
-  }, [fetchShelterSnapshot]);
+  }, [selectedOrgId]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetchShelterSnapshot()
-      .then((snap) => {
-        if (cancelled) return;
-        setPublicNeeds(snap.needsRes);
-        if (snap.myOrgs.length > 0 || snap.orgId) {
-          setOrgs(snap.myOrgs);
-          if (snap.orgId) {
-            setSelectedOrgId(snap.orgId);
-            setOrgNeeds(snap.oNeeds);
-            setIncomingRuns(snap.oRuns);
-          }
-        }
-        setError("");
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load shelters.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [fetchShelterSnapshot]);
+    // Load shelter needs and organization data after the client mounts.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadAll();
+  }, [loadAll]);
 
   async function runWeatherSync(simulateColdWave: boolean) {
     setSyncingWeather(true);
@@ -192,9 +148,9 @@ export default function SheltersPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow">Cold-Wave Triage</p>
-          <h1 className="mt-1 text-3xl font-extrabold">Shelters &amp; Weather Sync</h1>
+          <h1 className="mt-1 text-3xl font-extrabold">Shelters &amp; Live Weather Sync</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Monitor Open-Meteo cold-wave severity, register shelter blanket needs, and inspect incoming runs.
+            Track live weather priorities, publish shelter needs, and inspect incoming deliveries.
           </p>
         </div>
 
@@ -206,16 +162,16 @@ export default function SheltersPage() {
             className="btn-secondary text-xs"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Sync Open-Meteo
+            Live Weather Sync
           </button>
           <button
             type="button"
             disabled={syncingWeather}
             onClick={() => void runWeatherSync(true)}
-            className="btn-primary text-xs"
+            className="btn-secondary text-xs"
           >
             <CloudSnow className="h-3.5 w-3.5" />
-            Simulate Cold Wave
+            Demo: Simulate Cold Wave
           </button>
         </div>
       </div>
@@ -237,8 +193,11 @@ export default function SheltersPage() {
         {loading ? (
           <p className="mt-3 text-sm text-slate-500">Loading shelter needs...</p>
         ) : publicNeeds.length === 0 ? (
-          <div className="card mt-3 p-6 text-sm text-slate-600">
-            No open shelter needs right now.
+          <div className="card mt-3 p-6 text-sm">
+            <p className="text-[var(--muted)]">No open shelter needs right now.</p>
+            <Link href="/register" className="btn-primary mt-4">
+              Create an account to register a shelter need
+            </Link>
           </div>
         ) : (
           <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -264,7 +223,7 @@ export default function SheltersPage() {
                     {need.city} · {need.item_category.replaceAll("_", " ")}
                   </p>
                   <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                    <div className="h-full rounded-full bg-[#0b6e4f]" style={{ width: `${pct}%` }} />
+                    <div className="h-full rounded-full bg-[var(--lime)]" style={{ width: `${pct}%` }} />
                   </div>
                   <div className="mt-2 flex justify-between text-xs text-slate-600">
                     <span>Remaining: {need.remaining_unclaimed_need}</span>
