@@ -3,190 +3,450 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  Clock3,
+  ArrowRight,
+  ExternalLink,
+  GitBranch,
   LocateFixed,
   MapPin,
-  Package,
+  Navigation,
+  RefreshCw,
   Search,
+  ShieldCheck,
+  Snowflake,
   Truck,
   X,
 } from "lucide-react";
 import AppShell from "../components/AppShell";
-import LiveTrackingMap, { LiveTrackingMarker } from "../components/LiveTrackingMap";
+import LiveTrackingMap, {
+  type LiveTrackingMarker,
+} from "../components/LiveTrackingMap";
 import {
-  DispatchTrackingMember,
-  DispatchRoute,
+  type DispatchMatch,
+  type DispatchRoute,
+  type DispatchTrackingMember,
+  fetchDispatchMatches,
   fetchDispatchRoute,
   fetchDispatchTrackingGroup,
   fetchMyRuns,
+  fetchPublicDonation,
+  fetchShelterNeeds,
   shareDispatchLocation,
   stopSharingDispatchLocation,
 } from "../../lib/dispatch";
+import {
+  formatDuration,
+  googleMapsDirectionsUrl,
+  isValidPoint,
+  type RoadRouteResult,
+} from "../../lib/routing";
 
-type FleetFilter = "ALL" | "MOVING" | "DELAYED";
+type Mode = "campaign" | "corridors";
+type ListFilter = "ALL" | "PRIORITY" | "ALERTS";
 
-function statusLabel(status: string) {
-  return status.replaceAll("_", " ");
+interface UnifiedItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  originLabel: string;
+  originCity: string;
+  destinationLabel: string;
+  destinationCity: string;
+  status: string;
+  badgeText: string;
+  badgeTone: "lime" | "pink" | "yellow" | "sky";
+  quantity: number;
+  unitLabel: string;
+  vehicleLabel: string;
+  distanceKm: number | null;
+  minTempC: number | null;
+  severity: string | null;
+  route: DispatchRoute | null;
+  currentLocation: { latitude: number; longitude: number } | null;
+  locationUpdatedAt: string | null;
+  updatedAt: string;
+  isOwnRun: boolean;
+  hasReroute: boolean;
+  surplusQuantity: number;
+  matchScore: number | null;
 }
 
-function isMoving(status: string) {
-  return status === "IN_TRANSIT" || status === "REROUTE_NEEDED";
+function formatClock(value: string | null | undefined): string {
+  if (!value) return "--:--";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "--:--";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function formatTimestamp(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Time unavailable";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function timeAgoLabel(value: string | null | undefined): string {
+  if (!value) return "No live GPS";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "No live GPS";
+  const sec = Math.max(0, Math.round((Date.now() - d.getTime()) / 1000));
+  if (sec < 15) return "Live now";
+  if (sec < 60) return `${sec}s ago`;
+  return `${Math.round(sec / 60)}m ago`;
 }
 
-function runLabel(run: DispatchTrackingMember) {
-  return `${run.vehicle_type} · ${run.run_id.slice(-6).toUpperCase()}`;
+function buildPublicCorridorItems(
+  matches: DispatchMatch[],
+  needsById: Map<string, { lat: number | null; lng: number | null; city: string; shelter_name: string; min_temp_c: number; severity: string }>,
+  donationsById: Map<string, { title: string; pickup_city: string; lat: number | null; lng: number | null }>
+): UnifiedItem[] {
+  // Prefer distinct shelter destinations so the map shows broad coverage cleanly.
+  const seenShelters = new Set<string>();
+  const picked: DispatchMatch[] = [];
+  for (const m of matches) {
+    if (seenShelters.has(m.shelter_need_id)) continue;
+    seenShelters.add(m.shelter_need_id);
+    picked.push(m);
+    if (picked.length >= 10) break;
+  }
+
+  return picked.map((m) => {
+    const need = needsById.get(m.shelter_need_id);
+    const don = donationsById.get(m.donation_id);
+    const sev = m.cold_wave_severity || need?.severity || "NORMAL";
+    const temp = need?.min_temp_c ?? m.min_temp_c;
+    const tone: UnifiedItem["badgeTone"] =
+      sev === "CRITICAL" ? "pink" : sev === "HIGH" ? "yellow" : "lime";
+    return {
+      id: `${m.donation_id}__${m.shelter_need_id}`,
+      title: m.shelter_name,
+      subtitle: don?.title ?? m.donation_title,
+      originLabel: don?.title ?? m.donation_title,
+      originCity: don?.pickup_city ?? m.city,
+      destinationLabel: m.shelter_name,
+      destinationCity: m.city,
+      status: sev,
+      badgeText: `${sev} · ${temp.toFixed(1)}°C`,
+      badgeTone: tone,
+      quantity: m.recommended_quantity,
+      unitLabel: "items",
+      vehicleLabel: "CORRIDOR",
+      distanceKm: m.distance_km,
+      minTempC: temp,
+      severity: sev,
+      route: {
+        run_id: `${m.donation_id}__${m.shelter_need_id}`,
+        pickup: {
+          label: don?.title ?? m.donation_title,
+          city: don?.pickup_city ?? m.city,
+          lat: don?.lat ?? null,
+          lng: don?.lng ?? null,
+        },
+        destination: {
+          label: m.shelter_name,
+          city: m.city,
+          lat: need?.lat ?? null,
+          lng: need?.lng ?? null,
+        },
+        suggested_destination: null,
+        previous_destination: null,
+      },
+      currentLocation: null,
+      locationUpdatedAt: null,
+      updatedAt: new Date().toISOString(),
+      isOwnRun: false,
+      hasReroute: false,
+      surplusQuantity: 0,
+      matchScore: m.match_score,
+    };
+  });
 }
 
-function driverLabel(run: DispatchTrackingMember, currentUserRunId: string | null) {
-  return run.run_id === currentUserRunId ? "You" : "Campaign volunteer";
+function buildCampaignItems(
+  runs: DispatchTrackingMember[],
+  routes: Record<string, DispatchRoute>,
+  currentUserRunId: string | null,
+  userLocation: { latitude: number; longitude: number } | null
+): UnifiedItem[] {
+  return runs.map((run) => {
+    const isOwn = run.run_id === currentUserRunId;
+    const isReroute = run.status === "REROUTE_NEEDED";
+    const loc =
+      isOwn && userLocation
+        ? userLocation
+        : run.location_latitude !== null && run.location_longitude !== null
+          ? {
+              latitude: run.location_latitude,
+              longitude: run.location_longitude,
+            }
+          : null;
+    const r = routes[run.run_id] ?? null;
+    return {
+      id: run.run_id,
+      title: r?.destination.label ?? run.shelter_name,
+      subtitle: `${isOwn ? "Your run" : "Campaign teammate"} · ${run.vehicle_type}`,
+      originLabel: r?.pickup.label ?? "Collection hub",
+      originCity: r?.pickup.city ?? "",
+      destinationLabel: r?.destination.label ?? run.shelter_name,
+      destinationCity: r?.destination.city ?? "",
+      status: run.status,
+      badgeText: isReroute ? "REROUTE NEEDED" : "IN TRANSIT",
+      badgeTone: isReroute ? "yellow" : "sky",
+      quantity: run.claimed_quantity,
+      unitLabel: "blankets",
+      vehicleLabel: run.vehicle_type,
+      distanceKm: run.distance_km,
+      minTempC: null,
+      severity: isReroute ? "HIGH" : null,
+      route: r,
+      currentLocation: loc,
+      locationUpdatedAt: isOwn && userLocation ? new Date().toISOString() : run.location_updated_at,
+      updatedAt: run.updated_at,
+      isOwnRun: isOwn,
+      hasReroute: isReroute,
+      surplusQuantity: run.surplus_quantity,
+      matchScore: null,
+    };
+  });
 }
 
 export default function LiveTrackingPage() {
-  const [runs, setRuns] = useState<DispatchTrackingMember[]>([]);
-  const [routes, setRoutes] = useState<Record<string, DispatchRoute>>({});
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<FleetFilter>("ALL");
+  const [mode, setMode] = useState<Mode>("corridors");
+  const [items, setItems] = useState<UnifiedItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<ListFilter>("ALL");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  const [authRequired, setAuthRequired] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
-  const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+
   const [currentUserRunId, setCurrentUserRunId] = useState<string | null>(null);
+  const [userLocation, setUserLocation] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
   const [locationSharing, setLocationSharing] = useState(false);
-  const hasLoadedRef = useRef(false);
-  const requestInFlightRef = useRef(false);
+  const [roadRoutes, setRoadRoutes] = useState<Record<string, RoadRouteResult>>(
+    {}
+  );
+
+  const inFlightRef = useRef(false);
   const watchIdRef = useRef<number | null>(null);
+  const userLocationRef = useRef<{ latitude: number; longitude: number } | null>(null);
   const lastLocationSentAtRef = useRef(0);
+  const hasLoadedRef = useRef(false);
 
-  const loadData = useCallback(async () => {
-    if (requestInFlightRef.current) return;
-    requestInFlightRef.current = true;
-    if (!hasLoadedRef.current) setLoading(true);
-    setError("");
-    try {
-      const myRuns = await fetchMyRuns();
-      const ownActiveRuns = myRuns.filter(
-        (run) => run.status === "IN_TRANSIT" || run.status === "REROUTE_NEEDED"
-      );
-      const trackingRunId = new URLSearchParams(window.location.search).get("run");
-      const anchorRun = ownActiveRuns.find((run) => run.run_id === trackingRunId) ?? ownActiveRuns[0];
-      if (!anchorRun) {
-        setRuns([]);
-        setRoutes({});
-        setCurrentUserRunId(null);
-        setUserLocation(null);
-        setLocationSharing(false);
-        setLastUpdated(new Date());
-        setLiveConnected(true);
-        return;
+  const loadCorridors = useCallback(async () => {
+    const [matches, needs] = await Promise.all([
+      fetchDispatchMatches({ limit: 40 }),
+      fetchShelterNeeds({ status: "OPEN", limit: 50 }),
+    ]);
+    const needsById = new Map(needs.map((n) => [n.need_id, n]));
+    const uniqueDonationIds = Array.from(
+      new Set(matches.slice(0, 20).map((m) => m.donation_id))
+    ).slice(0, 10);
+    const donationResults = await Promise.allSettled(
+      uniqueDonationIds.map((id) => fetchPublicDonation(id))
+    );
+    const donationsById = new Map<
+      string,
+      { title: string; pickup_city: string; lat: number | null; lng: number | null }
+    >();
+    for (const res of donationResults) {
+      if (res.status === "fulfilled") {
+        donationsById.set(res.value.donation_id, res.value);
       }
-
-      const nextRuns = await fetchDispatchTrackingGroup(anchorRun.run_id);
-      if (!nextRuns.some((run) => run.run_id === anchorRun.run_id)) {
-        throw new Error("The active campaign did not return your assigned run.");
-      }
-      const routeEntries = await Promise.all(
-        nextRuns.map(async (run) => [run.run_id, await fetchDispatchRoute(run.run_id)] as const)
-      );
-      const nextRoutes = Object.fromEntries(routeEntries);
-      setRuns(nextRuns);
-      setCurrentUserRunId(anchorRun.run_id);
-      setSelectedRunId((current) =>
-        nextRuns.some((run) => run.run_id === current) ? current : anchorRun.run_id
-      );
-      const currentMember = nextRuns.find((run) => run.run_id === anchorRun.run_id);
-      const hasSharedLocation = Boolean(currentMember?.location_updated_at);
-      setUserLocation(
-        currentMember &&
-          currentMember.location_latitude !== null &&
-          currentMember.location_longitude !== null
-          ? {
-              latitude: currentMember.location_latitude,
-              longitude: currentMember.location_longitude,
-            }
-          : null
-      );
-      setLocationSharing(watchIdRef.current !== null || hasSharedLocation);
-      setRoutes(nextRoutes);
-      setLastUpdated(new Date());
-      setLiveConnected(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Live tracking data could not be loaded.");
-      setLiveConnected(false);
-    } finally {
-      hasLoadedRef.current = true;
-      requestInFlightRef.current = false;
-      setLoading(false);
     }
+    const corridorItems = buildPublicCorridorItems(
+      matches,
+      needsById,
+      donationsById
+    );
+    setMode("corridors");
+    setItems(corridorItems);
+    setCurrentUserRunId(null);
+    userLocationRef.current = null;
+    setUserLocation(null);
+    setLocationSharing(false);
+    setSelectedId((prev) =>
+      corridorItems.some((it) => it.id === prev)
+        ? prev
+        : (corridorItems[0]?.id ?? null)
+    );
+    setLastUpdated(new Date());
+    setLiveConnected(true);
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    let interval: number | undefined;
-    const checkAuthentication = async () => {
-      await Promise.resolve();
-      if (cancelled) return;
-      if (!localStorage.getItem("blanket-run-token")) {
-        setAuthRequired(true);
+  const loadData = useCallback(
+    async (isBackground = false) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      if (!hasLoadedRef.current) setLoading(true);
+      else if (!isBackground) setRefreshing(true);
+      setError("");
+
+      try {
+        const token =
+          typeof window !== "undefined"
+            ? localStorage.getItem("blanket-run-token")
+            : null;
+        setSignedIn(Boolean(token));
+
+        if (token) {
+          try {
+            const myRuns = await fetchMyRuns();
+            const ownActiveRuns = myRuns.filter(
+              (run) =>
+                run.status === "IN_TRANSIT" || run.status === "REROUTE_NEEDED"
+            );
+            const trackingRunParam =
+              typeof window !== "undefined"
+                ? new URLSearchParams(window.location.search).get("run")
+                : null;
+            const anchorRun =
+              ownActiveRuns.find((run) => run.run_id === trackingRunParam) ??
+              ownActiveRuns[0];
+
+            if (anchorRun) {
+              const groupRuns = await fetchDispatchTrackingGroup(
+                anchorRun.run_id
+              );
+              const routeEntries = await Promise.all(
+                groupRuns.map(
+                  async (run) =>
+                    [run.run_id, await fetchDispatchRoute(run.run_id)] as const
+                )
+              );
+              const routeMap = Object.fromEntries(routeEntries);
+              const ownMember = groupRuns.find(
+                (r) => r.run_id === anchorRun.run_id
+              );
+              const sharedFromServer =
+                ownMember &&
+                ownMember.location_latitude !== null &&
+                ownMember.location_longitude !== null &&
+                ownMember.location_updated_at
+                  ? {
+                      latitude: ownMember.location_latitude,
+                      longitude: ownMember.location_longitude,
+                    }
+                  : null;
+              const activeOwnLocation =
+                watchIdRef.current !== null && userLocationRef.current
+                  ? userLocationRef.current
+                  : sharedFromServer;
+              userLocationRef.current = activeOwnLocation;
+              setUserLocation(activeOwnLocation);
+              setLocationSharing(
+                watchIdRef.current !== null ||
+                  Boolean(ownMember?.location_updated_at)
+              );
+              setCurrentUserRunId(anchorRun.run_id);
+              const campaignItems = buildCampaignItems(
+                groupRuns,
+                routeMap,
+                anchorRun.run_id,
+                activeOwnLocation
+              );
+              setMode("campaign");
+              setItems(campaignItems);
+              setSelectedId((prev) =>
+                campaignItems.some((it) => it.id === prev)
+                  ? prev
+                  : anchorRun.run_id
+              );
+              setLastUpdated(new Date());
+              setLiveConnected(true);
+              return;
+            }
+          } catch {
+            // Token expired or campaign unavailable — gracefully fall back to public corridors.
+          }
+        }
+
+        await loadCorridors();
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Live tracking data could not be loaded."
+        );
+        setLiveConnected(false);
+      } finally {
+        hasLoadedRef.current = true;
+        inFlightRef.current = false;
         setLoading(false);
-        return;
+        setRefreshing(false);
       }
-      void loadData();
-      interval = window.setInterval(() => void loadData(), 15_000);
-    };
-    void checkAuthentication();
+    },
+    [loadCorridors]
+  );
+
+  useEffect(() => {
+    const initialTimer = window.setTimeout(() => void loadData(false), 0);
+    const interval = window.setInterval(() => void loadData(true), 15_000);
     return () => {
-      cancelled = true;
-      if (interval !== undefined) window.clearInterval(interval);
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
     };
   }, [loadData]);
 
+  useEffect(
+    () => () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    },
+    []
+  );
+
   function startSharingLocation() {
-    if (!currentUserRunId) {
-      setError("An active delivery run is required before sharing location.");
-      return;
-    }
+    if (!currentUserRunId) return;
     if (!navigator.geolocation) {
-      setError("Device location is not supported by this browser.");
+      setError("Device location is not supported in this browser.");
       return;
     }
     setError("");
     setLocationSharing(true);
     lastLocationSentAtRef.current = 0;
+
     watchIdRef.current = navigator.geolocation.watchPosition(
       (position) => {
-        const location = {
+        const nextLoc = {
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
         };
+        userLocationRef.current = nextLoc;
+        setUserLocation(nextLoc);
+        setItems((prev) =>
+          prev.map((it) =>
+            it.id === currentUserRunId
+              ? {
+                  ...it,
+                  currentLocation: nextLoc,
+                  locationUpdatedAt: new Date().toISOString(),
+                }
+              : it
+          )
+        );
         const now = Date.now();
         if (now - lastLocationSentAtRef.current < 10_000) return;
         lastLocationSentAtRef.current = now;
-        void shareDispatchLocation(currentUserRunId, location)
-          .then(() => setUserLocation(location))
-          .catch((err: unknown) => {
-            setError(err instanceof Error ? err.message : "Your location could not be shared.");
+        void shareDispatchLocation(currentUserRunId, nextLoc).catch(
+          (err: unknown) => {
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Could not publish your live location."
+            );
             setLocationSharing(false);
-            setUserLocation(null);
             if (watchIdRef.current !== null) {
               navigator.geolocation.clearWatch(watchIdRef.current);
               watchIdRef.current = null;
             }
-          });
+          }
+        );
       },
       (geoError) => {
         setError(
           geoError.code === geoError.PERMISSION_DENIED
-            ? "Location permission was denied. Allow it in your browser settings to share your live location."
-            : "Your live location is currently unavailable."
+            ? "Location permission denied. Allow browser location access to share live GPS."
+            : "Current GPS position is unavailable."
         );
         setLocationSharing(false);
         if (watchIdRef.current !== null) {
@@ -203,355 +463,530 @@ export default function LiveTrackingPage() {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
-    if (currentUserRunId) {
-      try {
-        await stopSharingDispatchLocation(currentUserRunId);
-        setLocationSharing(false);
-        setUserLocation(null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Your shared location could not be removed.");
-      }
+    if (!currentUserRunId) return;
+    try {
+      await stopSharingDispatchLocation(currentUserRunId);
+      setLocationSharing(false);
+      userLocationRef.current = null;
+      setUserLocation(null);
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === currentUserRunId
+            ? { ...it, currentLocation: null, locationUpdatedAt: null }
+            : it
+        )
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not stop sharing your location."
+      );
     }
   }
 
-  useEffect(() => () => {
-    if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
-  }, []);
-
-  const filteredRuns = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return runs.filter((run) => {
-      const filterMatch =
-        filter === "ALL" ||
-        (filter === "MOVING" && isMoving(run.status)) ||
-        (filter === "DELAYED" && run.status === "REROUTE_NEEDED");
-      const searchMatch =
-        !query ||
-        `${run.run_id} ${run.shelter_name} ${run.vehicle_type} ${run.status}`
-          .toLowerCase()
-          .includes(query);
-      return filterMatch && searchMatch;
-    });
-  }, [runs, filter, search]);
-
-  const activeRuns = runs;
-  const delayedRuns = runs.filter((run) => run.status === "REROUTE_NEEDED");
-  const sharedLocations = runs.filter(
-    (run) => run.location_latitude !== null && run.location_longitude !== null
-  ).length;
-  const goodsInTransit = runs.reduce((sum, run) => sum + run.claimed_quantity, 0);
-  const selectedRun = runs.find((run) => run.run_id === selectedRunId) ?? null;
-  const selectedRoute = selectedRun ? routes[selectedRun.run_id] ?? null : null;
-  const selectedDriver = selectedRun
-    ? driverLabel(selectedRun, currentUserRunId)
-    : "";
-
-  const mapMarkers: LiveTrackingMarker[] = useMemo(
-    () => runs.map((run) => ({
-      runId: run.run_id,
-      route: routes[run.run_id] ?? null,
-      status: run.status,
-      currentLocation: run.run_id === currentUserRunId && userLocation
-        ? userLocation
-        : run.location_latitude !== null && run.location_longitude !== null
-          ? { latitude: run.location_latitude, longitude: run.location_longitude }
-          : null,
-    })),
-    [currentUserRunId, routes, runs, userLocation]
+  const handleRoadRoutes = useCallback(
+    (resolved: Record<string, RoadRouteResult>) => {
+      setRoadRoutes((prev) => ({ ...prev, ...resolved }));
+    },
+    []
   );
 
-  if (authRequired || loading || (activeRuns.length === 0 && !error)) {
-    return (
-      <AppShell wideContent>
-        <div className="live-tracking-shell grid place-items-center p-6">
-          <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-lg">
-            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--normal-fill)] text-[var(--lime)]">
-              <Truck className="h-6 w-6" />
-            </div>
-            <h1 className="mt-4 text-xl font-extrabold">
-              {authRequired
-                ? "Sign in to view live tracking"
-                : loading
-                  ? "Loading your campaign"
-                  : "No active campaign"}
-            </h1>
-            <p className="mt-2 text-sm leading-relaxed text-slate-600">
-              {authRequired
-                ? "Only signed-in volunteers with an active run can view locations shared by participants in the same campaign."
-                : loading
-                  ? "Checking your assigned runs and their campaign members."
-                  : "A run appears here after pickup is verified. Campaign members only appear when they opt in to sharing their location."}
-            </p>
-            {authRequired ? (
-              <Link href="/login" className="btn-primary mt-5">
-                Sign in
-              </Link>
-            ) : !loading ? (
-              <Link href="/dispatch" className="btn-primary mt-5">
-                Open Missions &amp; Dispatch
-              </Link>
-            ) : (
-              <span className="mt-5 inline-block text-sm text-slate-500" role="status">
-                Loading…
-              </span>
-            )}
-          </div>
-        </div>
-      </AppShell>
-    );
-  }
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((item) => {
+      const filterOk =
+        filter === "ALL" ||
+        (mode === "campaign"
+          ? filter === "PRIORITY"
+            ? item.status === "IN_TRANSIT"
+            : item.hasReroute
+          : filter === "PRIORITY"
+            ? item.severity === "CRITICAL"
+            : item.severity === "HIGH" || item.severity === "CRITICAL");
+      const searchOk =
+        !q ||
+        `${item.title} ${item.subtitle} ${item.originLabel} ${item.destinationCity} ${item.badgeText}`
+          .toLowerCase()
+          .includes(q);
+      return filterOk && searchOk;
+    });
+  }, [filter, items, mode, search]);
 
-  if (!loading && activeRuns.length === 0 && error) {
-    return (
-      <AppShell wideContent>
-        <div className="live-tracking-shell grid place-items-center p-6">
-          <div className="max-w-md rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-lg">
-            <h1 className="text-xl font-extrabold">Tracking could not be loaded</h1>
-            <p className="mt-2 text-sm leading-relaxed text-slate-600">{error}</p>
-            <button type="button" className="btn-primary mt-5" onClick={() => void loadData()}>
-              Try again
-            </button>
-          </div>
-        </div>
-      </AppShell>
-    );
-  }
+  const mapMarkers: LiveTrackingMarker[] = useMemo(
+    () =>
+      filteredItems.map((it) => ({
+        runId: it.id,
+        route: it.route,
+        status: it.status,
+        severity: it.severity,
+        minTempC: it.minTempC,
+        claimedQuantity: it.quantity,
+        currentLocation: it.currentLocation,
+        locationUpdatedAt: it.locationUpdatedAt,
+      })),
+    [filteredItems]
+  );
+
+  const selectedItem =
+    items.find((it) => it.id === selectedId) ?? filteredItems[0] ?? null;
+  const selectedRoad = selectedItem ? roadRoutes[selectedItem.id] : undefined;
+  const mapsUrl = googleMapsDirectionsUrl(
+    isValidPoint(selectedItem?.route?.pickup)
+      ? selectedItem.route.pickup
+      : null,
+    isValidPoint(selectedItem?.route?.destination)
+      ? selectedItem.route.destination
+      : null
+  );
+
+  const stats = useMemo(() => {
+    if (mode === "campaign") {
+      return [
+        { label: "Active runs", value: items.length },
+        {
+          label: "Live GPS",
+          value: items.filter((i) => i.currentLocation !== null).length,
+        },
+        {
+          label: "Blankets",
+          value: items.reduce((s, i) => s + i.quantity, 0),
+        },
+        {
+          label: "Reroutes",
+          value: items.filter((i) => i.hasReroute).length,
+        },
+      ];
+    }
+    return [
+      { label: "Corridors", value: items.length },
+      {
+        label: "Critical",
+        value: items.filter((i) => i.severity === "CRITICAL").length,
+      },
+      {
+        label: "Units queued",
+        value: items.reduce((s, i) => s + i.quantity, 0),
+      },
+      {
+        label: "Cities",
+        value: new Set(items.map((i) => i.destinationCity.toLowerCase())).size,
+      },
+    ];
+  }, [items, mode]);
+
+  const countPriority = items.filter((i) =>
+    mode === "campaign" ? i.status === "IN_TRANSIT" : i.severity === "CRITICAL"
+  ).length;
+  const countAlerts = items.filter((i) =>
+    mode === "campaign"
+      ? i.hasReroute
+      : i.severity === "HIGH" || i.severity === "CRITICAL"
+  ).length;
 
   return (
     <AppShell wideContent>
-      <div className="live-tracking-shell">
-        <section className="live-statbar" aria-label="Operational statistics">
-          <label className="live-search">
-            <Search className="h-4 w-4" aria-hidden="true" />
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search runs, shelters, parcel IDs"
-              aria-label="Search live tracking"
-            />
-          </label>
-          <div className="live-stats">
-            <div><strong>{activeRuns.length}</strong><span>Active runs</span></div>
-            <div><strong>{sharedLocations}</strong><span>Sharing location</span></div>
-            <div><strong>{goodsInTransit}</strong><span>Goods in transit</span></div>
-            <div><strong>{delayedRuns.length}</strong><span>Route alerts</span></div>
-          </div>
-          <div className="live-status">
-            <span className={liveConnected ? "is-live" : ""}>
-              {liveConnected ? "Synced" : "Offline"}
+      <div className="zt-shell">
+        {/* Top Command Bar — docked cleanly above workspace, zero overlap */}
+        <header className="zt-topbar">
+          <div className="zt-topbar-left">
+            <span
+              className={`zt-mode-pill ${mode === "campaign" ? "is-campaign" : "is-corridors"}`}
+            >
+              <i aria-hidden="true" />
+              {mode === "campaign" ? "LIVE CAMPAIGN" : "PUBLIC CORRIDORS"}
             </span>
-            <small>
-              {lastUpdated
-                ? `Updated ${formatTimestamp(lastUpdated.toISOString())} · every 15 sec`
-                : "Updating..."}
-            </small>
+            <label className="zt-search">
+              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search shelters, hubs, cities..."
+                aria-label="Search routes and shelters"
+              />
+            </label>
+          </div>
+
+          <div className="zt-stats" aria-label="Tracking summary">
+            {stats.map((st) => (
+              <div key={st.label} className="zt-stat">
+                <strong>{st.value}</strong>
+                <span>{st.label}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="zt-topbar-right">
+            <div className="zt-sync-meta">
+              <span className={liveConnected ? "is-live" : ""}>
+                {liveConnected ? "Synced" : "Offline"}
+              </span>
+              <small>
+                {lastUpdated
+                  ? `${formatClock(lastUpdated.toISOString())} · 15s`
+                  : "Loading..."}
+              </small>
+            </div>
             <button
               type="button"
-              disabled={!currentUserRunId}
-              onClick={() => void (locationSharing ? stopSharingLocation() : startSharingLocation())}
-              aria-label={
-                locationSharing
-                  ? "Stop sharing my live location"
-                  : "Start sharing my live location"
-              }
-              title={
-                locationSharing
-                  ? "Stop sharing location"
-                  : "Share my location"
-              }
+              className="zt-icon-btn"
+              onClick={() => void loadData(false)}
+              disabled={refreshing || loading}
+              aria-label="Refresh tracking data"
+              title="Refresh now"
             >
-              <LocateFixed className="h-4 w-4" />
-              <span>{locationSharing ? "Stop sharing" : "Share location"}</span>
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
             </button>
-          </div>
-        </section>
-
-        {error && (
-          <div className="live-error" role="alert">
-            {error}
-          </div>
-        )}
-        <p className="sr-only" aria-live="polite">
-          {locationSharing ? "Your live location is being shared with opted-in volunteers on this campaign." : "Your live location is not being shared."}
-        </p>
-        <p className="live-map-note absolute left-5 top-[92px] z-20 rounded-lg px-3 py-2 text-[11px] shadow">
-          Only opted-in campaign volunteers share locations. Lines connect pickup and destination points.
-        </p>
-
-        <div className="live-workspace">
-          <aside className="live-fleet" aria-label="Volunteer fleet">
-            <div className="live-fleet-heading">
-              <div>
-                <p>Volunteer Fleet</p>
-                <strong>
-                  {loading
-                    ? "Loading"
-                    : `${runs.length} active runs`}
-                </strong>
-              </div>
+            {mode === "campaign" && currentUserRunId ? (
               <button
                 type="button"
-                onClick={() => void loadData()}
-                aria-label="Refresh fleet"
+                className={`zt-cta-btn ${locationSharing ? "is-active" : ""}`}
+                onClick={() =>
+                  void (locationSharing
+                    ? stopSharingLocation()
+                    : startSharingLocation())
+                }
               >
-                <Clock3 className="h-4 w-4" />
+                <LocateFixed className="h-4 w-4" aria-hidden="true" />
+                <span>{locationSharing ? "Stop GPS" : "Share GPS"}</span>
+              </button>
+            ) : (
+              <Link href={signedIn ? "/dispatch" : "/login"} className="zt-cta-btn">
+                <Navigation className="h-4 w-4" aria-hidden="true" />
+                <span>{signedIn ? "Claim a run" : "Sign in for GPS"}</span>
+              </Link>
+            )}
+          </div>
+        </header>
+
+        {error && (
+          <div className="zt-banner zt-banner--error" role="alert">
+            <span>{error}</span>
+            <button type="button" onClick={() => void loadData(false)}>
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Docked 3-Column Command Cockpit */}
+        <div
+          className={`zt-workspace${selectedItem ? " has-inspector" : ""}`}
+        >
+          {/* Left Route / Fleet Rail */}
+          <aside className="zt-rail" aria-label="Tracked routes">
+            <div className="zt-rail-head">
+              <div>
+                <p>
+                  {mode === "campaign" ? "Campaign Fleet" : "Relief Corridors"}
+                </p>
+                <small>
+                  {loading
+                    ? "Loading routes..."
+                    : mode === "campaign"
+                      ? `${items.length} active ${items.length === 1 ? "run" : "runs"}`
+                      : "OSRM road-routed hubs to shelters"}
+                </small>
+              </div>
+            </div>
+
+            <div className="zt-filters" role="group" aria-label="Filter routes">
+              <button
+                type="button"
+                className={filter === "ALL" ? "is-active" : ""}
+                aria-pressed={filter === "ALL"}
+                onClick={() => setFilter("ALL")}
+              >
+                All <span>{items.length}</span>
+              </button>
+              <button
+                type="button"
+                className={filter === "PRIORITY" ? "is-active" : ""}
+                aria-pressed={filter === "PRIORITY"}
+                onClick={() => setFilter("PRIORITY")}
+              >
+                {mode === "campaign" ? "Transit" : "Critical"}{" "}
+                <span>{countPriority}</span>
+              </button>
+              <button
+                type="button"
+                className={filter === "ALERTS" ? "is-active" : ""}
+                aria-pressed={filter === "ALERTS"}
+                onClick={() => setFilter("ALERTS")}
+              >
+                {mode === "campaign" ? "Reroute" : "Urgent"}{" "}
+                <span>{countAlerts}</span>
               </button>
             </div>
-            <div className="live-filters" role="group" aria-label="Fleet status filter">
-              {(["ALL", "MOVING", "DELAYED"] as FleetFilter[]).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={filter === value}
-                  className={filter === value ? "is-active" : ""}
-                  onClick={() => setFilter(value)}
-                >
-                  {value === "ALL" ? "All" : value.charAt(0) + value.slice(1).toLowerCase()}
-                  <span>
-                    {value === "ALL"
-                      ? runs.length
-                      : value === "MOVING"
-                        ? runs.filter((run) => isMoving(run.status)).length
-                        : delayedRuns.length}
-                  </span>
-                </button>
-              ))}
-            </div>
-            <div className="live-fleet-list">
-              {!loading && filteredRuns.length === 0 && (
-                <div className="live-empty">
-                  <Package className="h-5 w-5" />
-                  <p>No campaign runs match this view.</p>
+
+            <div className="zt-list">
+              {loading && (
+                <div className="zt-empty-rail" role="status">
+                  Loading live corridors...
                 </div>
               )}
-              {filteredRuns.map((run) => {
-                const moving = isMoving(run.status);
-                const driver = driverLabel(run, currentUserRunId);
-                return (
-                  <button
-                    key={run.run_id}
-                    type="button"
-                    className={`live-fleet-card ${selectedRunId === run.run_id ? "is-selected" : ""}`}
-                    onClick={() => setSelectedRunId(run.run_id)}
-                  >
-                    <span className={`live-avatar ${moving ? "is-moving" : ""}`}>
-                      {driver.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}
-                    </span>
-                    <span className="live-fleet-card-body">
-                      <span className="live-fleet-card-title">
-                        <strong>{runLabel(run)}</strong>
-                        <time
-                          title={
-                            run.location_updated_at
-                              ? `Location updated ${formatTimestamp(run.location_updated_at)}`
-                              : "This volunteer has not shared a location"
-                          }
-                        >
-                          {run.location_updated_at
-                            ? formatTimestamp(run.location_updated_at)
-                            : "No location"}
-                        </time>
+              {!loading && filteredItems.length === 0 && (
+                <div className="zt-empty-rail" role="status">
+                  No routes match your filter.
+                </div>
+              )}
+              {!loading &&
+                filteredItems.map((item) => {
+                  const active = selectedItem?.id === item.id;
+                  const road = roadRoutes[item.id];
+                  const dist = road?.distanceKm ?? item.distanceKm;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelectedId(item.id)}
+                      className={`zt-card${active ? " is-selected" : ""}`}
+                    >
+                      <div className="zt-card-top">
+                        <span className={`zt-chip zt-chip--${item.badgeTone}`}>
+                          {item.badgeText}
+                        </span>
+                        <span className="zt-card-metric">
+                          {dist !== null ? `${dist} km` : "--"}
+                        </span>
+                      </div>
+                      <strong className="zt-card-title">{item.title}</strong>
+                      <span className="zt-card-sub">
+                        {item.originLabel}
                       </span>
-                      <span className="live-fleet-card-subtitle">
-                        {driver}{run.run_id === currentUserRunId ? " · Your run" : ""}
-                      </span>
-                      <span className="live-fleet-card-meta">
-                        <span>{statusLabel(run.status)}</span>
-                        <span>{run.claimed_quantity} parcels</span>
-                      </span>
-                    </span>
-                    <Truck className="live-card-icon" />
-                  </button>
-                );
-              })}
+                      <div className="zt-card-foot">
+                        <span>
+                          {item.quantity} {item.unitLabel}
+                        </span>
+                        <span>
+                          {mode === "campaign"
+                            ? timeAgoLabel(item.locationUpdatedAt)
+                            : road
+                              ? formatDuration(road.durationMin)
+                              : item.destinationCity}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
             </div>
           </aside>
 
-          <main className="live-map">
+          {/* Center Dark Map Canvas */}
+          <main className="zt-map-stage">
             <LiveTrackingMap
               markers={mapMarkers}
-              selectedRunId={selectedRunId}
-              onSelectRun={setSelectedRunId}
+              selectedRunId={selectedItem?.id ?? null}
+              onSelectRun={(id) => setSelectedId(id)}
+              onRoadRoutes={handleRoadRoutes}
             />
-            <div className="live-map-legend" aria-label="Map legend">
-              <span><i className="legend-volunteer" />Volunteer</span>
-              <span><i className="legend-pickup" />Collection</span>
-              <span><i className="legend-shelter" />Destination</span>
+
+            <div className="zt-legend" aria-label="Map legend">
+              <span>
+                <i className="zt-dot zt-dot--route" />
+                Active route
+              </span>
+              <span>
+                <i className="zt-dot zt-dot--pickup" />
+                Hub
+              </span>
+              <span>
+                <i className="zt-dot zt-dot--shelter" />
+                Shelter
+              </span>
+              {mode === "campaign" ? (
+                <>
+                  <span>
+                    <i className="zt-dot zt-dot--gps" />
+                    Live GPS
+                  </span>
+                  <span>
+                    <i className="zt-dot zt-dot--reroute" />
+                    Reroute
+                  </span>
+                </>
+              ) : (
+                <span>
+                  <i className="zt-dot zt-dot--critical" />
+                  Critical
+                </span>
+              )}
             </div>
           </main>
 
-          {selectedRun && (
-            <aside className="live-detail" aria-label="Selected run details">
-              <div className="live-detail-header">
-                <div>
-                  <p>{runLabel(selectedRun)}</p>
-                  <strong>{statusLabel(selectedRun.status)}</strong>
+          {/* Right Inspector Drawer */}
+          {selectedItem && (
+            <aside className="zt-inspector" aria-label="Selected route details">
+              <div className="zt-inspector-head">
+                <div className="min-w-0">
+                  <span
+                    className={`zt-chip zt-chip--${selectedItem.badgeTone}`}
+                  >
+                    {selectedItem.badgeText}
+                  </span>
+                  <h2>{selectedItem.title}</h2>
                 </div>
-                <button type="button" onClick={() => setSelectedRunId(null)} aria-label="Close run details">
-                  <X className="h-4 w-4" />
+                <button
+                  type="button"
+                  className="zt-icon-btn"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Close details panel"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
-              <div className="live-detail-profile">
-                <span>{selectedDriver.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span>
-                <div>
-                  <strong>{selectedDriver}</strong>
-                  <small>
-                    {selectedRun.location_updated_at
-                      ? `Location shared ${formatTimestamp(selectedRun.location_updated_at)}`
-                      : "Location not shared"}
-                  </small>
-                </div>
-              </div>
 
-              <div className="live-next-stop">
-                <div>
-                  <span>Next destination</span>
-                  {selectedRun.status === "REROUTE_NEEDED" && <b>Reroute</b>}
-                </div>
-                <strong>{selectedRoute?.destination.label ?? selectedRun.shelter_name}</strong>
+              <div className="zt-privacy-box">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--lime)]" />
                 <p>
-                  <MapPin className="h-3.5 w-3.5" />
-                  {selectedRoute?.destination.city ?? "Address unavailable"}
+                  {mode === "campaign"
+                    ? selectedItem.isOwnRun && userLocation
+                      ? `Your live GPS is active (${userLocation.latitude.toFixed(4)}, ${userLocation.longitude.toFixed(4)}). Only opted-in campaign volunteers share coordinates.`
+                      : "Only opted-in campaign volunteers share live GPS coordinates."
+                    : "Public corridor preview: real hub-to-shelter road routes with zero personal GPS shared."}
                 </p>
-                <div className="live-next-metrics">
-                  <span><small>Parcel count</small><strong>{selectedRun.claimed_quantity}</strong></span>
-                  <span><small>Vehicle</small><strong>{selectedRun.vehicle_type}</strong></span>
-                  <span><small>Distance</small><strong>{selectedRun.distance_km !== null ? `${selectedRun.distance_km} km` : "Unavailable"}</strong></span>
+              </div>
+
+              <div className="zt-metrics-grid">
+                <div className="zt-metric-tile">
+                  <small>
+                    {selectedRoad?.isRoad ? "Road dist." : "Est. dist."}
+                  </small>
+                  <strong>
+                    {selectedRoad
+                      ? `${selectedRoad.distanceKm} km`
+                      : selectedItem.distanceKm !== null
+                        ? `${selectedItem.distanceKm} km`
+                        : "--"}
+                  </strong>
+                </div>
+                <div className="zt-metric-tile">
+                  <small>Drive ETA</small>
+                  <strong>
+                    {selectedRoad
+                      ? formatDuration(selectedRoad.durationMin)
+                      : "--"}
+                  </strong>
+                </div>
+                <div className="zt-metric-tile">
+                  <small>{mode === "campaign" ? "Cargo" : "Suggested"}</small>
+                  <strong>{selectedItem.quantity}</strong>
+                </div>
+                <div className="zt-metric-tile">
+                  <small>
+                    {mode === "campaign" ? "Vehicle" : "Overnight low"}
+                  </small>
+                  <strong>
+                    {mode === "campaign" ? (
+                      selectedItem.vehicleLabel
+                    ) : selectedItem.minTempC !== null ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Snowflake className="h-3.5 w-3.5 text-[var(--sky)]" />
+                        {selectedItem.minTempC.toFixed(1)}°C
+                      </span>
+                    ) : (
+                      "--"
+                    )}
+                  </strong>
                 </div>
               </div>
 
-              <div className="live-stops">
-                <div className="live-stops-heading">
-                  <strong>Stops</strong>
-                  <span>{selectedRun.status === "DELIVERED" ? "Complete" : "Campaign route"}</span>
-                </div>
-                {selectedRoute && (
-                  <ol>
-                    <li className="is-complete">
-                      <i />
+              <div className="zt-timeline">
+                <p className="zt-section-label">Route Stops</p>
+                <ol>
+                  <li className="is-done">
+                    <span className="zt-node" />
+                    <div>
+                      <strong>{selectedItem.originLabel}</strong>
+                      <small>
+                        Collection hub
+                        {selectedItem.originCity
+                          ? ` · ${selectedItem.originCity}`
+                          : ""}
+                      </small>
+                    </div>
+                  </li>
+                  {selectedItem.route?.previous_destination && (
+                    <li className="is-muted">
+                      <span className="zt-node" />
                       <div>
-                        <strong>{selectedRoute.pickup.label}</strong>
-                        <small>Collection point</small>
-                      </div>
-                      <time>{formatTimestamp(selectedRun.created_at)}</time>
-                    </li>
-                    {selectedRoute.previous_destination && (
-                      <li className="is-complete">
-                        <i />
-                        <div>
-                          <strong>{selectedRoute.previous_destination.label}</strong>
-                          <small>Previous destination</small>
-                        </div>
-                      </li>
-                    )}
-                    <li className={selectedRun.status === "DELIVERED" ? "is-complete" : "is-current"}>
-                      <i />
-                      <div>
-                        <strong>{selectedRoute.destination.label}</strong>
-                        <small>{selectedRoute.destination.city}</small>
+                        <strong>
+                          {selectedItem.route.previous_destination.label}
+                        </strong>
+                        <small>Previous destination</small>
                       </div>
                     </li>
-                  </ol>
+                  )}
+                  <li className="is-active">
+                    <span className="zt-node" />
+                    <div>
+                      <strong>{selectedItem.destinationLabel}</strong>
+                      <small>
+                        {selectedItem.hasReroute
+                          ? `${selectedItem.surplusQuantity} surplus flagged`
+                          : "Target shelter"}
+                        {selectedItem.destinationCity
+                          ? ` · ${selectedItem.destinationCity}`
+                          : ""}
+                      </small>
+                    </div>
+                  </li>
+                  {selectedItem.route?.suggested_destination && (
+                    <li className="is-reroute">
+                      <span className="zt-node" />
+                      <div>
+                        <strong>
+                          {selectedItem.route.suggested_destination.label}
+                        </strong>
+                        <small>Suggested reroute shelter</small>
+                      </div>
+                    </li>
+                  )}
+                </ol>
+              </div>
+
+              <div className="zt-actions">
+                {selectedItem.hasReroute && (
+                  <Link
+                    href={`/mid-route?run=${encodeURIComponent(selectedItem.id)}`}
+                    className="btn-primary w-full justify-center text-sm"
+                  >
+                    <GitBranch className="h-4 w-4" aria-hidden="true" />
+                    Review mid-route reroute
+                  </Link>
+                )}
+                {mode === "corridors" && (
+                  <Link
+                    href="/dispatch"
+                    className="btn-primary w-full justify-center text-sm"
+                  >
+                    <Truck className="h-4 w-4" aria-hidden="true" />
+                    Claim on dispatch board
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </Link>
+                )}
+                {mapsUrl && (
+                  <a
+                    href={mapsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-secondary w-full justify-center text-sm"
+                  >
+                    <MapPin className="h-4 w-4" aria-hidden="true" />
+                    Open in Google Maps
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                )}
+                {mode === "campaign" && !selectedItem.hasReroute && (
+                  <Link
+                    href="/dispatch"
+                    className="btn-secondary w-full justify-center text-sm"
+                  >
+                    Manage run on dispatch
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </Link>
                 )}
               </div>
             </aside>

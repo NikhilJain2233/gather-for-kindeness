@@ -257,6 +257,27 @@ export async function apiJson<T>(path: string, init: RequestInit = {}): Promise<
   return body.data;
 }
 
+export interface PublicDonation {
+  donation_id: string;
+  organization_id: string;
+  title: string;
+  category: string;
+  available_quantity: number;
+  unit: string;
+  pickup_city: string;
+  pickup_state: string;
+  lat: number | null;
+  lng: number | null;
+  warmth_rating: number | null;
+  status: string;
+}
+
+export function fetchPublicDonation(donationId: string) {
+  return apiJson<PublicDonation>(
+    `/v1/donations/${encodeURIComponent(donationId)}`
+  );
+}
+
 export function fetchDispatchMatches(params?: {
   city?: string;
   vehicleType?: VehicleType;
