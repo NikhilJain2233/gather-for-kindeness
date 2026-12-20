@@ -1,50 +1,58 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Zaria Frontend (Winter Relief Dispatch)
 
-## Getting Started
+Next.js 16 (App Router, Turbopack) web interface for **Zaria**, deployed on AWS Amplify Gen 3 at `https://gather.amplify.app` (`ap-south-1`).
 
-First, run the development server:
+## Key Routes
 
-```bash
+| Route | Purpose |
+| --- | --- |
+| `/` | Landing page with direct entry to live relief map and dispatch board |
+| `/live-tracking` | Dark command cockpit with Esri Dark Gray Canvas + OSRM road-routed corridors (public preview & opted-in live campaign GPS mode) |
+| `/dispatch` | Cold-wave scored match board and run claiming |
+| `/explore` | Open shelter needs map with optional one-time location lookup |
+| `/shelters` | Shelter triage and cold-wave severity dashboard |
+| `/donor`, `/donor/new` | Donor listing and inventory management |
+| `/volunteer` | Nearby geohashed pickup offers |
+| `/mid-route` | Mid-route surplus flagging and alternate shelter rerouting |
+| `/scan` | QR parcel handoff scanner (`html5-qrcode` + `qrcode.react`) |
+| `/mission-complete` | Completed runs and delivery verification summary |
+| `/login`, `/register`, `/auth/callback` | Cognito email/password and Google SSO flows |
+
+## Local Development
+
+```powershell
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Required environment variables (`.env.local` locally, Amplify environment variables in deployed environments):
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- `API_URL` — Backend API base URL (server-side proxy target)
+- `NEXT_PUBLIC_API_URL` — Backend API base URL (client-side fetch fallback)
+- `NEXT_PUBLIC_COGNITO_CLIENT_ID` — Cognito App Client ID
+- `NEXT_PUBLIC_COGNITO_DOMAIN` — Cognito Hosted UI domain
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Quality Checks
 
-## Explore map and location privacy
+```powershell
+npm run lint
+npx tsc --noEmit
+npm run build
+```
 
-The Explore page uses Leaflet with OpenStreetMap tiles and plots only open shelter needs that include published coordinates. It does not expose donation pickup coordinates.
+## Deploy (AWS Amplify Gen 3)
 
-The map asks for device location only after you select **Locate me**. That one-time position stays in page memory, is not sent to the app backend, and can be cleared from the map. OpenStreetMap tile requests reveal the map area being viewed to its tile servers.
+```powershell
+aws amplifygen3 deploy --app gather -e preview --region ap-south-1
+aws amplifygen3 deploy --app gather -e production --region ap-south-1
+```
 
-The Nearby pickup requests page also requests location only after you start a search. It sends the coordinates once to find nearby offers; it does not add them to your user profile.
+## Brand Assets
 
-## Mid-route tracking and alerts
+Figma-authored SVG assets (`Horizon Split Z` mark) live in `public/brand/` and `app/icon.svg`.
 
-The Mid-route page displays the assigned volunteer’s pickup, current destination, and any suggested or previous destination using saved coordinates. Route coordinates are served only to the assigned volunteer. The map does not track a device continuously or provide turn-by-turn directions.
+## Privacy Notes
 
-While a signed-in user has the app open, the shell checks their assigned runs every 15 seconds and shows an in-app alert when a reroute is needed or the destination changes. This is not a browser or mobile push notification and won’t appear while the app is closed.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **`/live-tracking`**: Public corridor overview shows only hub-to-shelter road routes with zero personal GPS data. Live campaign GPS sharing is strictly opt-in, stops immediately when toggled off, and expires automatically on the backend after 120 seconds.
+- **`/explore`**: Plots only open shelter needs with published coordinates. One-time **Locate me** coordinates stay in browser memory.
+- **`/volunteer`**: Requests device location only when searching for nearby pickup offers and does not save coordinates to your profile.

@@ -114,7 +114,7 @@ export default function LiveTrackingMap({
     [markers]
   );
 
-  // Initialize Leaflet map once with dark CartoDB tiles + automatic OSM dark-filtered fallback.
+  // Initialize Leaflet map once with Esri Dark Gray Canvas tiles + automatic OSM dark-filtered fallback.
   useEffect(() => {
     let cancelled = false;
     let resizeObserver: ResizeObserver | null = null;

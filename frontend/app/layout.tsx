@@ -15,8 +15,28 @@ const spaceGrotesk = Space_Grotesk({
 });
 
 export const metadata: Metadata = {
-  title: "Zaria | Winter Relief Dispatch",
-  description: "Coordinate winter relief donations, pickups, and shelter deliveries with Zaria.",
+  metadataBase: new URL("https://gather.amplify.app"),
+  applicationName: "Zaria",
+  title: {
+    default: "Zaria | Winter Relief Dispatch",
+    template: "%s | Zaria",
+  },
+  description:
+    "Weather-aware winter relief dispatch, atomic DynamoDB allocation, QR chain-of-custody, and dark road-routed live tracking across Indian night shelters.",
+  openGraph: {
+    type: "website",
+    siteName: "Zaria",
+    title: "Zaria | Winter Relief Dispatch",
+    description:
+      "Coordinate winter relief donations, cold-wave shelter triage, mid-route rerouting, and live road-routed deliveries on AWS serverless infrastructure.",
+    url: "https://gather.amplify.app",
+  },
+  twitter: {
+    card: "summary",
+    title: "Zaria | Winter Relief Dispatch",
+    description:
+      "Weather-aware winter relief dispatch and live corridor tracking built on AWS.",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
