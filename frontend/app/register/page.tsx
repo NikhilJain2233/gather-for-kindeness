@@ -11,13 +11,13 @@ import {
   Compass,
   Eye,
   EyeOff,
-  HeartHandshake,
   MailCheck,
   PackagePlus,
   Truck,
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import GoogleSignInButton from "../components/GoogleSignInButton";
+import { ZariaMark } from "../components/ZariaLogo";
 
 type ContributionRole = "VOLUNTEER_RUNNER" | "DONATION_SORTER" | "SHELTER_SUPPORT";
 
@@ -282,7 +282,7 @@ export default function RegisterPage() {
         <header className="flex items-center justify-between gap-4">
           <Link href="/" className="inline-flex items-center gap-2.5">
             <span className="grid h-10 w-10 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]">
-              <HeartHandshake className="h-5 w-5" />
+              <ZariaMark className="h-7 w-7" />
             </span>
             <span>
               <span className="block text-sm font-extrabold leading-tight">Zaria</span>

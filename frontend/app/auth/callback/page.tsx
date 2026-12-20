@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { ArrowRight, Check, Compass, HeartHandshake, Loader2, PackagePlus, Truck } from "lucide-react";
+import { ArrowRight, Check, Compass, Loader2, PackagePlus, Truck } from "lucide-react";
 import { apiFetch } from "../../../lib/api";
+import { ZariaMark } from "../../components/ZariaLogo";
 import {
   ContributionIntent,
   decodeDisplayClaims,
@@ -59,6 +60,7 @@ function CallbackInner() {
   const [email, setEmail] = useState("");
   const [city, setCity] = useState("");
   const [intent, setIntent] = useState<ContributionIntent>("VOLUNTEER_RUNNER");
+  const [hasExistingProfile, setHasExistingProfile] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -97,6 +99,7 @@ function CallbackInner() {
           headers: { Authorization: `Bearer ${tokens.accessToken}` },
         });
         if (meRes.ok) {
+          setHasExistingProfile(true);
           const meBody = (await meRes.json().catch(() => null)) as {
             data?: {
               full_name?: string | null;
@@ -109,7 +112,11 @@ function CallbackInner() {
             router.replace(intentToPath(tokens.intent ?? profile.contribution_role));
             return;
           }
-          if (profile?.full_name && !displayClaims.name) {
+          if (
+            profile?.full_name &&
+            profile.full_name !== "User" &&
+            !displayClaims.name
+          ) {
             setFullName(profile.full_name);
           }
           if (profile?.city) setCity(profile.city);
@@ -137,17 +144,39 @@ function CallbackInner() {
 
     setSaving(true);
     try {
-      const response = await apiFetch("/v1/users/profile", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}` },
-        body: JSON.stringify({
-          full_name: fullName.trim(),
-          username: makeUsername(fullName, email),
-          city: city.trim(),
-          interests: [],
-          contribution_role: intent,
-        }),
-      });
+      const authHeaders = { Authorization: `Bearer ${accessToken}` };
+      let response = hasExistingProfile
+        ? await apiFetch("/v1/users/me", {
+            method: "PATCH",
+            headers: authHeaders,
+            body: JSON.stringify({
+              full_name: fullName.trim(),
+              city: city.trim(),
+              contribution_role: intent,
+            }),
+          })
+        : await apiFetch("/v1/users/profile", {
+            method: "POST",
+            headers: authHeaders,
+            body: JSON.stringify({
+              full_name: fullName.trim(),
+              username: makeUsername(fullName, email),
+              city: city.trim(),
+              interests: [],
+              contribution_role: intent,
+            }),
+          });
+      if (response.status === 409) {
+        response = await apiFetch("/v1/users/me", {
+          method: "PATCH",
+          headers: authHeaders,
+          body: JSON.stringify({
+            full_name: fullName.trim(),
+            city: city.trim(),
+            contribution_role: intent,
+          }),
+        });
+      }
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(
@@ -166,7 +195,7 @@ function CallbackInner() {
       <section className="auth-card w-full max-w-lg p-6 sm:p-8">
         <div className="mb-6 flex items-center gap-2.5">
           <span className="grid h-10 w-10 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]">
-            <HeartHandshake className="h-5 w-5" />
+            <ZariaMark className="h-7 w-7" />
           </span>
           <span className="text-sm font-extrabold">Zaria</span>
         </div>

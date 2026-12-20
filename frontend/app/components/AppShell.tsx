@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { fetchMyRuns } from "../../lib/dispatch";
+import { ZariaMark } from "./ZariaLogo";
 
 interface UserProfile {
   full_name?: string | null;
@@ -70,7 +71,7 @@ function Brand() {
   return (
     <span className="app-brand">
       <span className="app-brand-mark" aria-hidden="true">
-        <HeartHandshake className="h-5 w-5" />
+        <ZariaMark className="h-6 w-6" />
       </span>
       <span>
         <span className="app-brand-name block">Zaria</span>
@@ -351,7 +352,7 @@ export default function AppShell({
         <div>
           <Link href="/" aria-label="Zaria home" className="app-brand">
             <span className="app-brand-mark" aria-hidden="true">
-              <HeartHandshake className="h-5 w-5" />
+              <ZariaMark className="h-6 w-6" />
             </span>
             <span>
               <span className="app-brand-name block">Zaria</span>
@@ -398,7 +399,7 @@ export default function AppShell({
               </button>
               <Link href="/" className="app-header-brand lg:hidden" aria-label="Zaria home">
                 <span className="app-brand-mark" aria-hidden="true">
-                  <HeartHandshake className="h-5 w-5" />
+                  <ZariaMark className="h-6 w-6" />
                 </span>
               </Link>
               <div>

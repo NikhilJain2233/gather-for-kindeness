@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowRight, Eye, EyeOff, HeartHandshake, PackageCheck, Sparkles } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, PackageCheck, Sparkles } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import GoogleSignInButton from "../components/GoogleSignInButton";
+import { ZariaMark } from "../components/ZariaLogo";
 
 export default function Login() {
   const router = useRouter();
@@ -46,7 +47,7 @@ export default function Login() {
       {/* Left Hero Panel */}
       <section className="order-2 mx-auto flex w-full max-w-xl flex-col justify-center py-6 lg:order-1 lg:min-h-[680px] lg:py-12 lg:pr-12">
         <Link href="/" className="mb-12 inline-flex w-fit items-center gap-3">
-          <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]"><HeartHandshake className="h-5 w-5" /></span>
+          <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]"><ZariaMark className="h-7 w-7" /></span>
           <span>
             <span className="block text-sm font-extrabold">Zaria</span>
             <span className="block text-xs text-[var(--muted)]">Neighbors helping neighbors</span>
