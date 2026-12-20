@@ -168,7 +168,7 @@ function CallbackInner() {
           <span className="grid h-10 w-10 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]">
             <HeartHandshake className="h-5 w-5" />
           </span>
-          <span className="text-sm font-extrabold">Blanket Run</span>
+          <span className="text-sm font-extrabold">Zaria</span>
         </div>
 
         {status === "loading" && (

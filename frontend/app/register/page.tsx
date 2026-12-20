@@ -285,7 +285,7 @@ export default function RegisterPage() {
               <HeartHandshake className="h-5 w-5" />
             </span>
             <span>
-              <span className="block text-sm font-extrabold leading-tight">Blanket Run</span>
+              <span className="block text-sm font-extrabold leading-tight">Zaria</span>
               <span className="hidden text-xs text-[var(--muted)] sm:block">
                 Winter Relief Dispatch
               </span>

@@ -48,7 +48,7 @@ export default function Login() {
         <Link href="/" className="mb-12 inline-flex w-fit items-center gap-3">
           <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--ink)]"><HeartHandshake className="h-5 w-5" /></span>
           <span>
-            <span className="block text-sm font-extrabold">Blanket Run</span>
+            <span className="block text-sm font-extrabold">Zaria</span>
             <span className="block text-xs text-[var(--muted)]">Neighbors helping neighbors</span>
           </span>
         </Link>
@@ -137,7 +137,7 @@ export default function Login() {
             </button>
 
             <p className="mt-5 text-center text-sm text-[var(--muted)]">
-              New to Blanket Run?{" "}
+              New to Zaria?{" "}
               <Link href="/register" className="auth-link font-bold">
                 Create an account
               </Link>
